@@ -22,7 +22,22 @@ env:
 
 jobs:
   # Only checks run on GitHub's machine. Nothing made there goes into what is published.
+  check-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 0
+      - name: The tag is the version in pyproject.toml, and its commit is on main
+        run: bash .github/ci/check-tag.sh "$TAG"
+
   test:
+    needs: check-tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
