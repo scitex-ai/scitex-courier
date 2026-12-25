@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one script of this folder inside the CI image. SCITEX_CI_SIF names the image, SCITEX_CI_SIF_SHA256
 # its hash, SCITEX_CI_APPTAINER the apptainer program if it is not on PATH.
-# Usage: exec-in-sif.sh run-in-sif.sh 3.12
+# Usage: exec-in-sif.sh build-in-sif.sh 3.12
 set -euo pipefail
 
 INNER="${1:?inner script name required (relative to .github/ci/)}"

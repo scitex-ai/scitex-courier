@@ -1,9 +1,8 @@
 # Contributing to scitex-courier
 
-## Contributor License Agreement
+## Code from outside
 
-Before your first contribution can be merged, you agree once to the [SciTeX CLA](CLA.md). You keep the copyright
-of your work, and SciTeX can offer the package under a second license. A bot asks you on your first pull request.
+The terms for outside contributions are not settled yet. Please open an issue before you write code.
 
 ## Reporting a problem
 
@@ -27,8 +26,8 @@ make lint test
 
 ## Pull requests
 
-Open them against `main`, with a line in [CHANGELOG.md](CHANGELOG.md). The checks have to pass.
+Open them against `develop`, with a line in [CHANGELOG.md](CHANGELOG.md). The checks have to pass.
 
 ## License
 
-Your contribution is licensed under AGPL-3.0 (see [LICENSE](LICENSE)) and the terms of the [CLA](CLA.md).
+The package is licensed under AGPL-3.0, see [LICENSE](LICENSE).
