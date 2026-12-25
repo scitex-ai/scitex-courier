@@ -1,0 +1,130 @@
+"""The signed message that gives one device the key of one file."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from ._fragments import Delivery, Untrusted
+
+_SHA = hashes.SHA256()
+_PSS = padding.PSS(padding.MGF1(_SHA), 32)
+_BITS = 3072  # the RSA keys we make, and the shortest we accept from the other side
+_FIELDS = {"file", "device", "sender", "created", "chunk", "relayed", "side", "config", "key"}
+
+
+def _pem(public):
+    return public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def _fingerprint(public):
+    data = public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(data).hexdigest()
+
+
+def _oaep(file_id, device, sender):
+    """The encrypted key opens only for this file, this device and this sender."""
+    return padding.OAEP(padding.MGF1(_SHA), _SHA, f"scitex-courier/v1/{file_id}/{sender}/{device}".encode())
+
+
+def _signed(body):
+    return b"scitex-courier/v1/message\n" + json.dumps(body, sort_keys=True, ensure_ascii=True).encode()
+
+
+def create_device(path):
+    """A new key pair: the private key in ``path`` (readable by the owner only), the public key returned as PEM."""
+    private = rsa.generate_private_key(public_exponent=65537, key_size=_BITS)
+    data = private.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(data)
+    return _pem(private.public_key())
+
+
+def _private(path):
+    """Our own key. A broken file is a fault on our side: ValueError, never Untrusted."""
+    data = Path(path).read_bytes()
+    try:
+        key = serialization.load_pem_private_key(data, None)
+    except (TypeError, ValueError, UnsupportedAlgorithm) as error:
+        raise ValueError(f"cannot read the private key in {path}: {error}") from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise ValueError(f"the private key in {path} is not an RSA key")
+    return key
+
+
+def _public(pem):
+    """The key of the other side: only RSA, and not a short one."""
+    try:
+        key = serialization.load_pem_public_key(pem)
+    except UnsupportedAlgorithm as error:
+        raise ValueError(str(error)) from None
+    if not isinstance(key, rsa.RSAPublicKey) or key.key_size < _BITS:
+        raise ValueError(f"the public key of the other side is not an RSA key of {_BITS} bits or more")
+    return key
+
+
+def wrap(delivery, device, device_public, sender_private):
+    """The message for one device (JSON-ready). It holds the key, encrypted for that device, and is signed."""
+    private = _private(sender_private)
+    sender = _fingerprint(private.public_key())
+    public = _public(device_public)
+    body = {
+        "file": delivery.file_id,
+        "device": device,
+        "sender": sender,
+        "created": int(time.time()),
+        "chunk": delivery.chunk,
+        "relayed": delivery.relayed,
+        "side": list(delivery.side),
+        "config": delivery.config,
+        "key": public.encrypt(delivery.key, _oaep(delivery.file_id, device, sender)).hex(),
+    }
+    return {**body, "signature": private.sign(_signed(body), _PSS, _SHA).hex()}
+
+
+def unwrap(message, device, device_private, sender_public, *, max_chunk=64 * 1024 * 1024, max_pieces=1 << 20):
+    """Check the message and return the delivery; raises Untrusted before anything of it is used.
+
+    An old message stays valid for ever: remember the ``file_id`` you have accepted, or compare
+    ``created``. The limits keep a sender from asking for more memory than you want to give.
+    A file ``device_private`` that cannot be read as a key is a ValueError: the fault is on your side.
+    """
+    private = _private(device_private)
+    try:
+        body = {name: value for name, value in message.items() if name != "signature"}
+        public = _public(sender_public)
+        sender = _fingerprint(public)
+        if body.keys() != _FIELDS or (body["device"], body["sender"]) != (device, sender):
+            raise ValueError("other fields, device or sender")
+        public.verify(bytes.fromhex(message["signature"]), _signed(body), _PSS, _SHA)
+        numbers = [body[n] for n in ("created", "chunk", "relayed")]
+        names = [*body["side"], body["config"]]
+        if not all(type(n) is int and n >= 0 for n in numbers):
+            raise ValueError("wrong types")
+        if not all(re.fullmatch("[0-9a-f]{64}", n) for n in names):
+            raise ValueError("wrong names")
+        pieces = body["relayed"] + len(body["side"])
+        if not (1024 <= body["chunk"] <= max_chunk and body["side"] and pieces <= max_pieces):
+            raise ValueError("over the limits of this receiver")
+        if not re.fullmatch("[0-9a-f]{32}", body["file"]):
+            raise ValueError("not a file id")
+        key = private.decrypt(bytes.fromhex(body["key"]), _oaep(body["file"], device, sender))
+        if len(key) != 32:
+            raise ValueError("not a key")
+    except InvalidSignature:
+        raise Untrusted("the signature is wrong") from None
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
+        raise Untrusted(str(error) or type(error).__name__) from None
+    return Delivery(
+        body["file"], key, body["chunk"], body["relayed"], tuple(body["side"]), body["config"], body["created"]
+    )

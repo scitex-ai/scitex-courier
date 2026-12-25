@@ -1,0 +1,107 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scitex-courier"
+version = "0.1.0"
+description = "Deliver a file through relays that must not be able to read it (prototype)"
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "SciTeX Inc." }]
+keywords = ["encryption", "file-transfer", "relay", "aes-gcm", "rsa", "scitex"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security :: Cryptography",
+]
+dependencies = [
+    "click>=8.1",
+    "cryptography>=42",
+]
+
+[project.optional-dependencies]
+# Only install-shell-completion needs it.
+all = [
+    "scitex-dev>=0.74.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/scitex-ai/scitex-courier"
+Repository = "https://github.com/scitex-ai/scitex-courier"
+Issues = "https://github.com/scitex-ai/scitex-courier/issues"
+Changelog = "https://github.com/scitex-ai/scitex-courier/blob/main/CHANGELOG.md"
+Documentation = "https://scitex-courier.readthedocs.io"
+
+[project.scripts]
+scitex-courier = "scitex_courier._cli:main"
+
+[project.entry-points."scitex_dev.skills"]
+scitex-courier = "scitex_courier"
+
+[project.entry-points."scitex_dev.docs"]
+scitex-courier = "scitex_courier"
+
+[dependency-groups]
+dev = [
+    "build>=1.2",
+    "pytest-cov>=4.0",
+    "pytest>=8",
+    "ruff>=0.6",
+    "scitex-dev>=0.74.0",
+]
+docs = [
+    "myst-parser>=2.0",
+    "sphinx-autodoc-typehints>=1.25",
+    "sphinx-click>=5.0",
+    "sphinx-copybutton>=0.5",
+    "sphinx-rtd-theme>=2.0",
+    "sphinx>=7.0",
+]
+
+# The HTML pages are built at release time and are not in git.
+[tool.hatch.build.targets.wheel]
+packages = ["src/scitex_courier"]
+artifacts = ["src/scitex_courier/_sphinx_html"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/examples",
+    "/docs",
+    "/README.md",
+    "/LICENSE",
+    "/CLA.md",
+    "/CONTRIBUTING.md",
+    "/CHANGELOG.md",
+]
+artifacts = ["src/scitex_courier/_sphinx_html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "smoke: the command line starts and answers",
+    "e2e: a whole delivery over the command line",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.coverage.run]
+source = ["scitex_courier"]
+
+[tool.scitex_dev]
+mcp_parity_exempt = true
