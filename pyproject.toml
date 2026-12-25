@@ -80,6 +80,7 @@ include = [
     "/docs",
     "/README.md",
     "/LICENSE",
+    "/CLA.md",
     "/CONTRIBUTING.md",
     "/CHANGELOG.md",
 ]

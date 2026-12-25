@@ -20,6 +20,7 @@
 </p>
 <p align="center">
   <a href="https://github.com/scitex-ai/scitex-courier/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/scitex-ai/scitex-courier/ci.yml?branch=main&label=tests" alt="tests"></a>
+  <a href="https://codecov.io/gh/scitex-ai/scitex-courier"><img src="https://img.shields.io/codecov/c/github/scitex-ai/scitex-courier/develop?label=cov" alt="cov"></a>
 </p>
 <!-- scitex-badges:end -->
 
@@ -155,7 +156,7 @@ flowchart LR
 >
 >AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
 
-License: [AGPL-3.0](LICENSE). Problems and proposals: see [CONTRIBUTING.md](CONTRIBUTING.md).
+License: [AGPL-3.0](LICENSE). Contributions need the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
