@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Fixed
+- The source package contains `.github/ci/check-tag.sh`, which one of its tests runs. Without it, that test failed
+  when the tests were run from the source package.
+
 ## [0.1.0] - 2026-12-25
 
 First version, a prototype.
