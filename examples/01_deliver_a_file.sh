@@ -21,7 +21,8 @@ $COURIER seal-file movie.mp4 --relay to-relays --side side --messages messages \
 
 # the receiver; one piece is lost on the way
 as_a=(--device a --key a.pem --sender sender.pub)
-lost="$($COURIER list-pieces messages/a.json "${as_a[@]}" | head -n 1)"
+wanted="$($COURIER list-pieces messages/a.json "${as_a[@]}")"
+lost="${wanted%%$'\n'*}" # the first line
 mv "to-relays/$lost" lost
 code=0
 $COURIER restore-file messages/a.json "${as_a[@]}" --relay to-relays --side side --target got.mp4 || code=$?
