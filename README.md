@@ -1,0 +1,165 @@
+# scitex-courier
+
+<p align="center">
+  <a href="https://scitex.ai">
+    <img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="80">
+  </a>
+</p>
+
+<p align="center"><b>Deliver a file through relays that must not be able to read it.</b></p>
+
+<p align="center">
+  <a href="https://scitex-courier.readthedocs.io/">Full Documentation</a> · <code>uv pip install scitex-courier</code>
+</p>
+
+<!-- scitex-badges:start -->
+<p align="center">
+  <a href="https://pypi.org/project/scitex-courier/"><img src="https://img.shields.io/pypi/v/scitex-courier?label=pypi" alt="pypi"></a>
+  <a href="https://pypi.org/project/scitex-courier/"><img src="https://img.shields.io/pypi/pyversions/scitex-courier?label=python" alt="python"></a>
+  <a href="https://scitex-courier.readthedocs.io/"><img src="https://img.shields.io/readthedocs/scitex-courier?label=docs" alt="docs"></a>
+</p>
+<p align="center">
+  <a href="https://github.com/scitex-ai/scitex-courier/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/scitex-ai/scitex-courier/ci.yml?branch=main&label=tests" alt="tests"></a>
+  <a href="https://codecov.io/gh/scitex-ai/scitex-courier"><img src="https://img.shields.io/codecov/c/github/scitex-ai/scitex-courier/develop?label=cov" alt="cov"></a>
+</p>
+<!-- scitex-badges:end -->
+
+> **Stage: prototype.** The parts are standard (AES-256-GCM, HKDF, RSA-OAEP and RSA-PSS with 3072 bits, SHA-256, from the Python package `cryptography`). How they are put together was attacked by an AI reviewer and corrected; no outside person has reviewed it. Do not protect real secrets with it yet.
+
+---
+
+## Problem and Solution
+
+| # | Problem | Solution |
+|---|---------|----------|
+| 1 | **Relays can read.** A file often travels over machines you do not control, and they can read what they store. | **No key for relays.** A relay gets only encrypted pieces of one size, under names that say nothing. |
+| 2 | **Pieces get lost** or are changed on the way, and the receiver notices too late. | **Checked first.** Nothing is written before every piece is checked; missing and damaged ones are named. |
+| 3 | **Shared keys.** When several receivers have the key of a file, each of them could forge it for the others. | **Signed content.** The sender signs what the file contains, separately for each device. |
+
+## Quick Start
+
+```python
+import json
+import scitex_courier as courier
+
+# each device, once: the private key stays in the file, the public key goes to the others
+public_a = courier.create_device("a.pem")
+public_sender = courier.create_device("sender.pem")
+
+# sender
+delivery = courier.seal("movie.mp4", relay="to-relays", side="separate-path")
+message = json.dumps(courier.wrap(delivery, "a", public_a, "sender.pem"))  # for device a only
+
+# receiver a, when the message and both folders have arrived
+delivery = courier.unwrap(json.loads(message), "a", "a.pem", public_sender)
+courier.restore(delivery, "to-relays", "separate-path", "restored.mp4")
+```
+
+- `delivery.wanted()` names the pieces to fetch from the relays.
+- `restore` checks everything before it writes the first byte. `Incomplete` names the pieces to fetch again; `Untrusted` means that fetching again does not help.
+- Give `seal` ordinary folders, not a mount point itself: the pieces are prepared beside them.
+- How the folders and the message travel is up to you (a sync program, HTTP, a disk).
+
+## Installation
+
+```bash
+uv pip install scitex-courier
+```
+
+Needs Linux or macOS and Python 3.11 or later. `scitex-courier[all]` adds only the command `install-shell-completion` and brings many more packages with it.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    S["sender"] -->|"(1) most pieces"| R1["relay"] --> R2["relay"] --> E["receiver"]
+    S -->|"(2) message with the key, configuration, first pieces"| E
+```
+
+<p align="center"><sub><b>Figure 1.</b> The relays carry encrypted pieces. The key, the configuration and the first pieces take a separate path and never pass through a relay.</sub></p>
+
+## 3 Interfaces
+
+<details open>
+<summary><strong>Python API</strong></summary>
+
+<br>
+
+`create_device`, `seal`, `wrap`, `unwrap`, `restore`, as in the Quick Start. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
+
+</details>
+
+<details>
+<summary><strong>Command line</strong></summary>
+
+<br>
+
+```bash
+scitex-courier create-device sender.pem --public sender.pub
+scitex-courier create-device a.pem --public a.pub
+scitex-courier seal-file movie.mp4 --relay to-relays --side side --messages messages --sender sender.pem --device a=a.pub
+scitex-courier restore-file messages/a.json --device a --key a.pem --sender sender.pub --relay to-relays --side side --target restored.mp4
+```
+
+Exit code 3: pieces are missing or damaged, and their names are printed. Exit code 4: not to be trusted. [Reference](https://scitex-courier.readthedocs.io/en/latest/cli_reference.html)
+
+</details>
+
+<details>
+<summary><strong>Skills for AI agents</strong></summary>
+
+<br>
+
+`scitex-courier dev skills list` shows the pages that come with the package. There is no MCP server; agents use the command line.
+
+</details>
+
+## What it does not do
+
+- It is encryption, not secret sharing: whoever has the key reads every relay piece. Holding back the first pieces hides only those.
+- The private key of a device lies unencrypted in its file (mode 0600). Whoever steals it can open every message for that device, also old ones.
+- A disk you hand over can still show in which order the pieces were made (creation times). Copy the pieces to it, sorted by name.
+- It does not hide how large the file is, or that something is being sent.
+- It does not take a key back: a device that has opened the message keeps the key, and with it every piece it can get.
+- An old message stays valid. Remember the `file_id` you have accepted, or look at `created`.
+- The names of the devices and their public keys must be exchanged in a way you trust.
+- `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or a power loss, a file or folder `.scitex-courier-…` can stay beside your folders; during `restore` it can hold readable text. Delete it.
+
+## Environment Variables
+
+| Variable | Use |
+| :--- | :--- |
+| `SCITEX_DIR` | The SciTeX folder, by default `~/.scitex`. Only `dev skills install` uses it, to find where the pages go. |
+
+<p align="center"><sub><b>Table 1.</b> The library itself reads no environment variable.</sub></p>
+
+## SciTeX Ecosystem
+
+```mermaid
+flowchart LR
+    F["any file"] -->|path| C["<b>scitex-courier</b>"]
+    D["scitex-dev"] -.->|"shell completion, audit"| C
+```
+
+<p align="center"><sub><b>Figure 2.</b> The package stands alone. scitex-dev is optional.</sub></p>
+
+## Part of SciTeX
+
+`scitex-courier` is part of [**SciTeX**](https://scitex.ai).
+
+>Four Freedoms for Scientific Research
+>
+>0. The freedom to **run** your research anywhere — your machine, your terms.
+>1. The freedom to **study** how every step works — from raw data to final manuscript.
+>2. The freedom to **redistribute** your workflows, not just your papers.
+>3. The freedom to **modify** any module and share improvements with the community.
+>
+>AGPL-3.0 — because we believe research infrastructure deserves the same freedoms as the software it runs on.
+
+License: [AGPL-3.0](LICENSE). Contributions need the [CLA](CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+<p align="center">
+  <a href="https://scitex.ai" target="_blank"><img src="docs/scitex-icon-navy-inverted.png" alt="SciTeX" width="40"/></a>
+</p>

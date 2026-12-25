@@ -1,0 +1,17 @@
+---
+description: |
+  [TOPIC] Limits
+  [DETAILS] What scitex-courier does not do; read this before you recommend it.
+tags: [scitex-courier-limits]
+---
+
+# Limits
+
+- It is encryption, not secret sharing: whoever has the key reads every relay piece. Holding back the first pieces hides only those.
+- The private key of a device lies unencrypted in its file (mode 0600). Whoever steals it can open every message for that device, also old ones.
+- A disk you hand over can still show in which order the pieces were made (creation times). Copy the pieces to it, sorted by name.
+- It does not hide how large the file is, or that something is being sent.
+- It does not take a key back: a device that has opened the message keeps the key, and with it every piece it can get.
+- An old message stays valid. Remember the `file_id` you have accepted, or look at `created`.
+- The names of the devices and their public keys must be exchanged in a way you trust.
+- `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or a power loss, a file or folder `.scitex-courier-…` can stay beside your folders; during `restore` it can hold readable text. Delete it.

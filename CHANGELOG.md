@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to `scitex-courier` are written down here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-25
+
+First version, a prototype.
+
+### Added
+- `create_device`, `seal`, `wrap`, `unwrap` and `restore`: a file becomes encrypted pieces of one size, and each
+  receiving device gets a signed message with the key.
+- The command line `scitex-courier` with `create-device`, `seal-file`, `list-pieces` and `restore-file`.
+
+### Corrected before the first release
+- `seal` and `restore` sync the folder after the renames, so that the names outlive a power loss.
+- A private key file of your own that cannot be read is a `ValueError`; it was reported as `Untrusted`.
+- RSA keys of the other side with less than 3072 bits are refused.

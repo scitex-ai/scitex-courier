@@ -1,0 +1,241 @@
+"""A file in equal encrypted pieces: most for the relays, a few for a separate path.
+
+A relay sees pieces of one size under names that say nothing. Name, size and hash of the
+file (the configuration) and its first pieces are meant for the separate path only.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import hmac
+import json
+import os
+import shutil
+import stat
+import struct
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+CHUNK = 1024 * 1024
+TAG = 16
+STAGING = ".scitex-courier-"  # left behind only by a kill or a power loss; safe to delete
+
+
+class Untrusted(Exception):
+    """Not from the expected sender, not for this device, or not what the sender signed."""
+
+
+class Incomplete(Exception):
+    """Pieces are missing or damaged: fetch the named ones again. The target was not touched."""
+
+    def __init__(self, missing, damaged):
+        self.missing, self.damaged = missing, damaged
+        super().__init__(f"{len(missing)} pieces missing, {len(damaged)} damaged")
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """What a receiver needs. The key is left out when it is printed."""
+
+    file_id: str
+    key: bytes = field(repr=False)
+    chunk: int
+    relayed: int  # pieces on the relay path
+    side: tuple  # names on the separate path: the configuration, then the first pieces
+    config: str  # SHA-256 of the configuration, which holds the hash of the file
+    created: int = 0  # Unix time in the signed message
+
+    def wanted(self):
+        """Names of the pieces to fetch from the relays."""
+        first = len(self.side)
+        return [_Cipher(self).name(i) for i in range(first, first + self.relayed)]
+
+
+class _Cipher:
+    def __init__(self, delivery):
+        def derived(purpose):
+            return HKDF(hashes.SHA256(), 32, None, b"scitex-courier/v1/" + purpose).derive(delivery.key)
+
+        self._pieces, self._names, self._file = AESGCM(derived(b"pieces")), derived(b"names"), delivery.file_id.encode()
+
+    def name(self, index):
+        return hmac.new(self._names, struct.pack(">Q", index), hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def _nonce(index):
+        return struct.pack(">IQ", 0, index)  # the key is fresh for every file, an index never repeats
+
+    def close(self, index, data):
+        return self._pieces.encrypt(self._nonce(index), data, self._file)
+
+    def open(self, index, data):
+        return self._pieces.decrypt(self._nonce(index), data, self._file)
+
+
+def _sync(folder):
+    """Make the names in ``folder`` outlive a power loss; the content of the files is synced before."""
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    except OSError as error:
+        if error.errno != errno.EINVAL:  # some network file systems cannot sync a folder
+            raise
+    finally:
+        os.close(handle)
+
+
+def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1):
+    """Write the pieces of ``source`` into the folders ``relay`` and ``side``. Give the result to ``wrap``.
+
+    The pieces appear only when all are made, in the order of their names and with one time
+    stamp, so that neither tells their order in the file. The creation times on this disk still do.
+    """
+    if side_pieces < 1 or chunk < 1024:
+        raise ValueError("at least one piece on the separate path, and 1 KiB a piece")
+    source, relay, side = Path(source), Path(relay).resolve(), Path(side).resolve()
+    if relay == side or relay in side.parents or side in relay.parents:
+        raise ValueError("the two paths need two folders, neither inside the other")
+    for folder in (relay, side):
+        folder.mkdir(parents=True, exist_ok=True)
+        if folder.stat().st_dev != folder.parent.stat().st_dev:  # pieces are prepared beside it, then renamed
+            raise ValueError(f"{folder} is a mount point: give a subfolder of it")
+    draft = Delivery(os.urandom(16).hex(), AESGCM.generate_key(256), chunk, 0, (), "")
+    cipher, digest, size, count = _Cipher(draft), hashlib.sha256(), 0, 0
+    staged, placed = {}, []
+    try:
+        for folder in (relay, side):
+            staged[folder] = Path(tempfile.mkdtemp(dir=folder.parent, prefix=STAGING))
+        with source.open("rb") as f:
+            while block := f.read(chunk):
+                count += 1
+                size += len(block)
+                digest.update(block)
+                folder = side if count <= side_pieces else relay
+                (staged[folder] / cipher.name(count)).write_bytes(cipher.close(count, block.ljust(chunk, b"\0")))
+        config = {"name": source.name, "size": size, "sha256": digest.hexdigest()}
+        config["salt"] = os.urandom(32).hex()  # its hash travels in the open: a guessed file must not match it
+        config = json.dumps(config).encode()
+        if len(config) > chunk:
+            raise ValueError("the file name does not fit into one piece")
+        config = config.ljust(chunk, b"\0")
+        (staged[side] / cipher.name(0)).write_bytes(cipher.close(0, config))
+        for folder, temporary in staged.items():
+            for name in sorted(p.name for p in temporary.iterdir()):
+                with open(temporary / name, "rb") as f:
+                    os.fsync(f.fileno())
+                os.utime(temporary / name, (0, 0))
+                os.replace(temporary / name, folder / name)
+                placed.append(folder / name)
+            _sync(folder)
+    except BaseException:
+        for path in placed:  # their key is lost: nobody could use them
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for temporary in staged.values():
+            shutil.rmtree(temporary, ignore_errors=True)
+    ours = min(count, side_pieces)
+    names = tuple(cipher.name(i) for i in range(ours + 1))
+    return Delivery(draft.file_id, draft.key, chunk, count - ours, names, hashlib.sha256(config).hexdigest())
+
+
+def _read(path, size):
+    """A regular file of exactly this size, or None. Whoever filled the folder is not trusted."""
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise
+    except OSError:
+        return None
+    facts = os.fstat(handle)
+    if not stat.S_ISREG(facts.st_mode) or facts.st_size != size:
+        os.close(handle)
+        return None
+    with os.fdopen(handle, "rb") as f:
+        return f.read(size)
+
+
+def restore(delivery, relay, side, target):
+    """Write the file to ``target`` when every piece is there, unchanged and as signed.
+
+    Everything is checked before the first byte is written. Raises Incomplete (fetch the named
+    pieces again) or Untrusted (asking again does not help). Returns name, size and hash; the
+    name was chosen by the sender: do not use it as a path.
+    """
+    relay, side, target = Path(relay), Path(side), Path(target)
+    cipher, last = _Cipher(delivery), len(delivery.side) - 1 + delivery.relayed
+
+    def opened(index):
+        folder = side if index < len(delivery.side) else relay
+        data = _read(folder / cipher.name(index), delivery.chunk + TAG)
+        if data is None:
+            raise InvalidTag
+        return cipher.open(index, data)
+
+    missing, damaged, config, digest, left = [], [], None, hashlib.sha256(), 0
+    for index in range(last + 1):
+        try:
+            block = opened(index)
+        except (FileNotFoundError, InvalidTag) as error:
+            (missing if isinstance(error, FileNotFoundError) else damaged).append(cipher.name(index))
+            continue
+        if index == 0:
+            config = _config(block, delivery, last)
+            left = config["size"]
+        elif config:
+            digest.update(block[:left])
+            left -= len(block[:left])
+    if missing or damaged:
+        raise Incomplete(missing, damaged)
+    if digest.hexdigest() != config["sha256"]:
+        raise Untrusted("the content is not what the sender signed")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    again, left = hashlib.sha256(), config["size"]
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=STAGING, delete=False) as f:
+        try:
+            for index in range(1, last + 1):
+                block = opened(index)[:left]
+                left -= len(block)
+                again.update(block)
+                f.write(block)
+            if again.hexdigest() != config["sha256"]:
+                raise Untrusted("a piece changed while the file was written")
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException as error:
+            os.unlink(f.name)
+            if isinstance(error, (FileNotFoundError, InvalidTag)):
+                raise Incomplete([], [cipher.name(index)]) from None
+            raise
+    try:
+        os.replace(f.name, target)
+    except BaseException:  # the plain text must not stay behind under a hidden name
+        os.unlink(f.name)
+        raise
+    _sync(target.parent)
+    return config
+
+
+def _config(raw, delivery, pieces):
+    """The configuration, only if it is the one the sender signed and it fits the pieces."""
+    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), delivery.config):
+        raise Untrusted("the configuration is not the one the sender signed")
+    try:
+        config = json.loads(raw.rstrip(b"\0"))
+        size = config["size"]
+        right = type(size) is int and size >= 0 and type(config["name"]) is str
+        right = right and type(config["sha256"]) is str and len(config["sha256"]) == 64
+        right = right and pieces == -(-size // delivery.chunk)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        right = False
+    if not right:
+        raise Untrusted("the configuration does not fit the pieces")
+    return config
