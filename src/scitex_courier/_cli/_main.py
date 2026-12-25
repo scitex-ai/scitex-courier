@@ -1,0 +1,261 @@
+"""The commands that deliver a file: thin wrappers over the public functions."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+from pathlib import Path
+
+import click
+
+from .. import Incomplete, Untrusted, __version__, create_device, restore, seal, unwrap, wrap
+from .._fragments import CHUNK
+from .._keys import _private, _public
+from ._introspection import add_introspection, help_recursive
+
+_FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
+_PATH = click.Path(path_type=Path)
+_json = click.option("--json", "as_json", is_flag=True, help="Print JSON.")
+_yes = click.option("-y", "--yes", is_flag=True, help="Accepted for scripts; no command ever asks.")
+_dry_run = click.option("--dry-run", is_flag=True, help="Say what would be written, and write nothing.")
+
+
+@contextlib.contextmanager
+def _failures():
+    """Exit code 4 when the other side is not to be trusted, 1 for a fault on this side."""
+    try:
+        yield
+    except (Untrusted, OSError, ValueError) as error:
+        failed = click.ClickException(str(error))
+        failed.exit_code = 4 if isinstance(error, Untrusted) else 1
+        raise failed from None
+
+
+def _show(facts, as_json):
+    """Names come from the other side: JSON strings keep control characters off the terminal."""
+    if as_json:
+        click.echo(json.dumps(facts, indent=2))
+    else:
+        for name, value in facts.items():
+            click.echo(f"{name}: {json.dumps(value)}")
+
+
+def _received(message, device, key, sender):
+    try:
+        body = json.loads(message.read_bytes())
+    except (ValueError, RecursionError):
+        raise Untrusted("the message is not JSON") from None
+    return unwrap(body, device, key, sender.read_bytes())
+
+
+def _receiver(command):
+    """What every command of a receiver needs to open a message."""
+    for option in (
+        click.option("--sender", type=_FILE, required=True, help="Public key file of the sender."),
+        click.option("--key", type=_FILE, required=True, help="Private key file of this device."),
+        click.option("--device", required=True, help="Name of this device, as the sender wrote it."),
+        click.argument("message", type=_FILE),
+    ):
+        command = option(command)
+    return command
+
+
+@click.group(
+    invoke_without_command=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+    help=f"""scitex-courier (v{__version__}) — Deliver a file through relays that must not be able to read it.
+
+    Stage: prototype. No outside person has reviewed it; do not protect real secrets with it yet.
+
+    \b
+    Example:
+      scitex-courier create-device a.pem --public a.pub
+      scitex-courier seal-file movie.mp4 --relay to-relays --side side \\
+          --messages messages --sender sender.pem --device a=a.pub
+      scitex-courier restore-file messages/a.json --device a --key a.pem \\
+          --sender sender.pub --relay to-relays --side side --target movie.mp4
+
+    There is no configuration file: every path is an argument, and nothing is read from ~/.scitex/.
+
+    \b
+    Exit codes:
+      0  done
+      1  a fault on this side (a file, a disk, your own key)
+      2  wrong use of the command
+      3  pieces are missing or damaged: fetch them again
+      4  not to be trusted: fetching again does not help
+    """,
+)
+@click.version_option(__version__, "-V", "--version", message="scitex-courier/%(version)s")
+@click.option(
+    "--help-recursive", is_flag=True, is_eager=True, expose_value=False, callback=help_recursive,
+    help="Show the help of every command.",
+)  # fmt: skip
+@click.option("--json", "as_json", is_flag=True, help="Without a command: list the commands as JSON.")
+@click.pass_context
+def cli(context, as_json):
+    if context.invoked_subcommand is None:
+        if as_json:
+            commands = {name: command.get_short_help_str(200) for name, command in cli.commands.items()}
+            click.echo(json.dumps({"version": __version__, "commands": commands}, indent=2))
+        else:
+            click.echo(context.get_help())
+
+
+@cli.command("create-device")
+@click.argument("private", type=_PATH)
+@click.option("--public", type=_PATH, help="File for the public key. Without it the key is printed.")
+@_dry_run
+@_yes
+@_json
+def create_device_command(private, public, dry_run, yes, as_json):
+    """Make a key pair for one device. The private key stays in the file PRIVATE.
+
+    An existing file is never replaced. The private key is not encrypted; the file is readable by you only.
+
+    \b
+    Example:
+      scitex-courier create-device a.pem --public a.pub
+    """
+    with _failures():
+        if public and (public.resolve() == private.resolve() or not public.parent.is_dir()):
+            raise click.UsageError("--public needs a file of its own in a folder that exists")
+        for path in (private, public):
+            if path and path.exists():
+                raise click.UsageError(f"{path} exists")
+        facts = {"private_key_file": str(private), "public_key_file": public and str(public)}
+        if dry_run:
+            return _show({"dry_run": True, **facts}, as_json)
+        pem = create_device(private)
+        if public:
+            with public.open("xb") as f:
+                f.write(pem)
+        if as_json:
+            _show({**facts, "public_key": pem.decode()}, as_json)
+        elif public:
+            _show(facts, as_json)
+        else:
+            click.echo(pem, nl=False)
+
+
+def _devices(context, option, values):
+    devices = {}
+    for value in values:
+        name, _, path = value.partition("=")
+        if not re.fullmatch(r"\w[\w.-]*", name) or name in devices or not Path(path).is_file():
+            raise click.BadParameter(f"{value!r}: give NAME=FILE, each name once, with a public key file that exists")
+        devices[name] = Path(path)
+    return devices
+
+
+@cli.command("seal-file")
+@click.argument("source", type=_FILE)
+@click.option("--relay", type=_PATH, required=True, help="Folder for the pieces that go through the relays.")
+@click.option("--side", type=_PATH, required=True, help="Folder for the pieces that go another way.")
+@click.option("--messages", type=_PATH, required=True, help="Folder for the messages, NAME.json for each device.")
+@click.option("--sender", type=_FILE, required=True, help="Private key file of the sender.")
+@click.option(
+    "--device", "devices", multiple=True, required=True, metavar="NAME=FILE", callback=_devices,
+    help="A receiving device and its public key file. Repeat it for more devices.",
+)  # fmt: skip
+@click.option("--chunk", type=click.IntRange(min=1024), default=CHUNK, show_default=True, help="Bytes in a piece.")
+@click.option("--side-pieces", type=click.IntRange(min=1), default=1, show_default=True, help="Pieces for --side.")
+@_dry_run
+@_yes
+@_json
+def seal_file_command(source, relay, side, messages, sender, devices, chunk, side_pieces, dry_run, yes, as_json):
+    """Encrypt SOURCE into pieces and write one message for each device.
+
+    The key exists only inside the messages: a device that is not named here cannot be added later.
+
+    \b
+    Example:
+      scitex-courier seal-file movie.mp4 --relay to-relays --side side \\
+          --messages messages --sender sender.pem --device a=a.pub --device b=b.pub
+    """
+    with _failures():
+        targets = {name: messages / f"{name}.json" for name in devices}
+        for target in targets.values():
+            if target.exists():
+                raise click.UsageError(f"{target} exists")
+        _private(sender)  # a bad key has to show before the pieces are made, not after
+        public = {name: path.read_bytes() for name, path in devices.items()}
+        for pem in public.values():
+            _public(pem)
+        facts = {"relay": str(relay), "side": str(side), "messages": [str(t) for t in targets.values()]}
+        if dry_run:
+            return _show({"dry_run": True, **facts}, as_json)
+        messages.mkdir(parents=True, exist_ok=True)
+        delivery = seal(source, relay, side, chunk=chunk, side_pieces=side_pieces)
+        written = [relay / name for name in delivery.wanted()] + [side / name for name in delivery.side]
+        try:
+            for name, target in targets.items():
+                message = json.dumps(wrap(delivery, name, public[name], sender))
+                with target.open("x", encoding="utf-8") as f:
+                    written.append(target)
+                    f.write(message)
+        except BaseException:  # without all its messages the delivery is of no use: take it back
+            for path in written:
+                path.unlink(missing_ok=True)
+            raise
+        counts = {"relay_pieces": delivery.relayed, "side_pieces": len(delivery.side)}
+        _show({"file_id": delivery.file_id, **facts, **counts}, as_json)
+
+
+@cli.command("list-pieces")
+@_receiver
+@_json
+def list_pieces_command(message, device, key, sender, as_json):
+    """List the pieces that MESSAGE needs from the relays, one name on each line.
+
+    \b
+    Example:
+      scitex-courier list-pieces messages/a.json --device a --key a.pem --sender sender.pub
+    """
+    with _failures():
+        delivery = _received(message, device, key, sender)
+    if as_json:
+        facts = {"file_id": delivery.file_id, "created": delivery.created}
+        _show({**facts, "relay": delivery.wanted(), "side": list(delivery.side)}, as_json)
+    else:
+        for name in delivery.wanted():
+            click.echo(name)
+
+
+@cli.command("restore-file")
+@_receiver
+@click.option("--relay", type=_PATH, required=True, help="Folder with the pieces from the relays.")
+@click.option("--side", type=_PATH, required=True, help="Folder with the pieces that came another way.")
+@click.option("--target", type=_PATH, required=True, help="File to write. An older file there is replaced.")
+@_dry_run
+@_yes
+@_json
+@click.pass_context
+def restore_file_command(context, message, device, key, sender, relay, side, target, dry_run, yes, as_json):
+    """Check the pieces that MESSAGE names and write the file to --target.
+
+    Nothing is written before everything is checked. When pieces are missing or damaged (exit code 3),
+    their names are printed. An old message stays valid: remember each file_id you have accepted.
+    --dry-run checks the message only, not the pieces.
+
+    \b
+    Example:
+      scitex-courier restore-file messages/a.json --device a --key a.pem \\
+          --sender sender.pub --relay to-relays --side side --target movie.mp4
+    """
+    with _failures():
+        delivery = _received(message, device, key, sender)
+        facts = {"file_id": delivery.file_id, "created": delivery.created, "target": str(target)}
+        if dry_run:
+            return _show({"dry_run": True, **facts}, as_json)
+        try:
+            config = restore(delivery, relay, side, target)
+        except Incomplete as error:
+            click.echo(f"Error: {error}: fetch them again", err=True)
+            _show({"missing": error.missing, "damaged": error.damaged}, as_json)
+            context.exit(3)
+        _show({**facts, **{name: config[name] for name in ("name", "size", "sha256")}}, as_json)
+
+
+add_introspection(cli)

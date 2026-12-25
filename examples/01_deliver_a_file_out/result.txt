@@ -1,0 +1,3 @@
+exit code with a lost piece: 3
+pieces for the relays: 3
+the restored file is the same: yes

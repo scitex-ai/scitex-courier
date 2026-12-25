@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+dist/
+.venv/
+.pytest_cache/
+GITIGNORED/
+src/scitex_courier/_sphinx_html/
+docs/sphinx/_build/
+.coverage
+coverage.xml
