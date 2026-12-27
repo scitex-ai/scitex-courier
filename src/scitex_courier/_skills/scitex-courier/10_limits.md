@@ -11,6 +11,8 @@ tags: [scitex-courier-limits]
 - The private key of a device lies unencrypted in its file (mode 0600). Whoever steals it can open every message for that device, also old ones.
 - A disk you hand over can still show in which order the pieces were made (creation times). Copy the pieces to it, sorted by name.
 - It does not hide how large the file is, or that something is being sent.
+- `fetch` hides the content from a relay, not the visit: a relay sees who asks, when, and which pieces belong together. Over `http://` everybody on the line sees that too.
+- A relay can hold back pieces or send them slowly. `fetch` then takes them from the others; if there is no other, you wait.
 - It does not take a key back: a device that has opened the message keeps the key, and with it every piece it can get.
 - An old message stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.

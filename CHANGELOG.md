@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+### Added
+- `fetch` and `fetch-pieces` bring the pieces from several relays (ordinary web servers) at the same time. They check
+  each piece before it is saved, go on after a break, and keep to a speed limit.
+
 ### Fixed
 - The source package contains `.github/ci/check-tag.sh`, which one of its tests runs. Without it, that test failed
   when the tests were run from the source package.

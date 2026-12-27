@@ -179,3 +179,44 @@ def test_a_dry_run_makes_no_key(run, tmp_path):
     run("create-device", private, "--dry-run")
     # Assert
     assert not private.exists()
+
+
+# ---- fetching from relays ----
+def test_the_file_comes_back_after_fetching(sealed, start):
+    # Arrange
+    relay = start(sealed.relay)
+    sealed.receive("fetch-pieces", "--source", relay.url, "--relay", sealed.folder / "arrived")
+    sealed.relay = sealed.folder / "arrived"
+    # Act
+    sealed.restore()
+    # Assert
+    assert sealed.target.read_bytes() == sealed.source.read_bytes()
+
+
+def test_fetching_names_what_no_relay_had(sealed, start):
+    # Arrange
+    lost = sorted(sealed.relay.iterdir())[2]
+    lost.unlink()
+    where = ("--source", start(sealed.relay).url, "--relay", sealed.folder / "arrived", "--wait", 0)
+    # Act
+    done = sealed.receive("fetch-pieces", *where, "--json")
+    # Assert
+    assert (done.exit_code, json.loads(done.stdout)) == (3, {"missing": [lost.name], "damaged": []})
+
+
+def test_an_address_that_is_no_web_address_is_a_fault_on_this_side(sealed):
+    # Arrange
+    where = ("--source", "file:///etc", "--relay", sealed.folder / "arrived")
+    # Act
+    done = sealed.receive("fetch-pieces", *where)
+    # Assert
+    assert (done.exit_code, "address" in done.stderr) == (1, True)
+
+
+def test_a_dry_run_of_fetching_asks_no_relay(sealed, start):
+    # Arrange
+    relay = start(sealed.relay)
+    # Act
+    sealed.receive("fetch-pieces", "--source", relay.url, "--relay", sealed.folder / "arrived", "--dry-run")
+    # Assert
+    assert (relay.asked, (sealed.folder / "arrived").exists()) == ([], False)

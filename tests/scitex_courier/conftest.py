@@ -1,7 +1,9 @@
 """A real delivery in a temporary folder. Each test plants one fault in it or plays one attacker."""
 
+import http.server
 import os
 import shutil
+import threading
 
 import pytest
 
@@ -68,3 +70,56 @@ def make_world(tmp_path, keys):
 @pytest.fixture
 def world(make_world):
     return make_world()
+
+
+class Relay(http.server.ThreadingHTTPServer):
+    """Gives out ``folder``. ``spoil`` may change an answer or send its own."""
+
+    daemon_threads = True
+
+    def __init__(self, folder, spoil=None):
+        self.folder, self.spoil, self.asked = folder, spoil, []
+        super().__init__(("127.0.0.1", 0), _Handler)
+        self.url = f"http://127.0.0.1:{self.server_port}/pieces/"
+        threading.Thread(target=self.serve_forever, args=(0.01,), daemon=True).start()
+
+    def handle_error(self, *_):
+        """A receiver that goes away is no news."""
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # or every small answer waits 40 ms
+
+    def do_GET(self):
+        name = self.path.removeprefix("/pieces/")
+        self.server.asked.append(name)
+        path = self.server.folder / name
+        data = path.read_bytes() if path.is_file() else None
+        if self.server.spoil:
+            data = self.server.spoil(self, data)
+        if data is not False:
+            self.answer(200 if data is not None else 404, data or b"")
+
+    def answer(self, status, data, length=None):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data) if length is None else length))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_):
+        """Quiet."""
+
+
+@pytest.fixture
+def start():
+    relays = []
+
+    def _start(folder, spoil=None):
+        relays.append(Relay(folder, spoil))
+        return relays[-1]
+
+    yield _start
+    for relay in relays:
+        relay.shutdown()
+        relay.server_close()

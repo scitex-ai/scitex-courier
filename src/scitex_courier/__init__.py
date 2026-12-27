@@ -5,6 +5,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
 
+from ._fetch import fetch
 from ._fragments import Delivery, Incomplete, Untrusted, restore, seal
 from ._keys import create_device, unwrap, wrap
 
@@ -19,6 +20,7 @@ __all__ = [
     "Untrusted",
     "__version__",
     "create_device",
+    "fetch",
     "restore",
     "seal",
     "unwrap",

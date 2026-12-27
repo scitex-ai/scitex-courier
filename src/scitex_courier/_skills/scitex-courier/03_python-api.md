@@ -1,7 +1,7 @@
 ---
 description: |
   [TOPIC] Python API
-  [DETAILS] create_device, seal, wrap, unwrap, restore, Delivery, and the errors Incomplete and Untrusted.
+  [DETAILS] create_device, seal, wrap, unwrap, fetch, restore, Delivery, and the errors Incomplete and Untrusted.
 tags: [scitex-courier-python-api]
 ---
 
@@ -13,6 +13,7 @@ tags: [scitex-courier-python-api]
 | `seal(source, relay, side)` | Writes the pieces into two folders, returns a `Delivery` that holds the key |
 | `wrap(delivery, device, device_public, sender_private)` | Returns the message for one device, ready for JSON |
 | `unwrap(message, device, device_private, sender_public)` | Checks the message, returns the `Delivery` |
+| `fetch(delivery, sources, relay)` | Brings the pieces from relays (web servers), all at once; goes on where it stopped |
 | `restore(delivery, relay, side, target)` | Checks every piece, then writes the file |
 
 - `Delivery.wanted()` names the pieces to fetch from the relays.

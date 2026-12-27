@@ -58,7 +58,19 @@ courier.restore(delivery, "to-relays", "separate-path", "restored.mp4")
 - `delivery.wanted()` names the pieces to fetch from the relays.
 - `restore` checks everything before it writes the first byte. `Incomplete` names the pieces to fetch again; `Untrusted` means that fetching again does not help.
 - Give `seal` ordinary folders, not a mount point itself: the pieces are prepared beside them.
-- How the folders and the message travel is up to you (a sync program, HTTP, a disk).
+- How the folders and the message travel is up to you (a sync program, a disk). If the relays run a web server, `fetch` brings the pieces.
+
+### Fetch the pieces from several relays
+
+```python
+courier.fetch(delivery, ["http://relay-1:8000/pieces", "http://relay-2:8000/pieces"], "from-relays", limit=500_000)
+```
+
+- **A relay is any web server** that gives out its folder of pieces, for example `python3 -m http.server`.
+- **All relays at once.** What one relay lacks, damages or sends too slowly comes from another one.
+- **Goes on after a break.** Call it again: pieces that are there are checked and kept.
+- **Leaves room on the line.** `limit` is the highest speed of all relays together, in bytes per second.
+- **Checked on arrival.** A piece that does not open with the key is never saved.
 
 ## Installation
 
@@ -85,7 +97,7 @@ flowchart LR
 
 <br>
 
-`create_device`, `seal`, `wrap`, `unwrap`, `restore`, as in the Quick Start. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
+`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, as in the Quick Start. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
 
 </details>
 
@@ -98,7 +110,8 @@ flowchart LR
 scitex-courier create-device sender.pem --public sender.pub
 scitex-courier create-device a.pem --public a.pub
 scitex-courier seal-file movie.mp4 --relay to-relays --side side --messages messages --sender sender.pem --device a=a.pub
-scitex-courier restore-file messages/a.json --device a --key a.pem --sender sender.pub --relay to-relays --side side --target restored.mp4
+scitex-courier fetch-pieces messages/a.json --device a --key a.pem --sender sender.pub --source http://relay:8000/pieces --relay from-relays
+scitex-courier restore-file messages/a.json --device a --key a.pem --sender sender.pub --relay from-relays --side side --target restored.mp4
 ```
 
 Exit code 3: pieces are missing or damaged, and their names are printed. Exit code 4: not to be trusted. [Reference](https://scitex-courier.readthedocs.io/en/latest/cli_reference.html)
@@ -120,6 +133,8 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 - The private key of a device lies unencrypted in its file (mode 0600). Whoever steals it can open every message for that device, also old ones.
 - A disk you hand over can still show in which order the pieces were made (creation times). Copy the pieces to it, sorted by name.
 - It does not hide how large the file is, or that something is being sent.
+- `fetch` hides the content from a relay, not the visit: a relay sees who asks, when, and which pieces belong together. Over `http://` everybody on the line sees that too.
+- A relay can hold back pieces or send them slowly. `fetch` then takes them from the others; if there is no other, you wait.
 - It does not take a key back: a device that has opened the message keeps the key, and with it every piece it can get.
 - An old message stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.

@@ -5,11 +5,12 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import sys
 from pathlib import Path
 
 import click
 
-from .. import Incomplete, Untrusted, __version__, create_device, restore, seal, unwrap, wrap
+from .. import Incomplete, Untrusted, __version__, create_device, fetch, restore, seal, unwrap, wrap
 from .._fragments import CHUNK
 from .._keys import _private, _public
 from ._introspection import add_introspection, help_recursive
@@ -221,6 +222,68 @@ def list_pieces_command(message, device, key, sender, as_json):
     else:
         for name in delivery.wanted():
             click.echo(name)
+
+
+@cli.command("fetch-pieces")
+@_receiver
+@click.option(
+    "--source",
+    "sources",
+    multiple=True,
+    required=True,
+    metavar="URL",
+    help="Address of the folder of pieces on a relay. Repeat it for more relays.",
+)
+@click.option("--relay", type=_PATH, required=True, help="Folder for the pieces that arrive.")
+@click.option("--limit", type=click.IntRange(min=1), help="Highest speed of all relays together, in bytes per second.")
+@click.option(
+    "--wait",
+    type=click.FloatRange(min=0),
+    default=60,
+    show_default=True,
+    help="Give up when no piece has arrived for so many seconds.",
+)
+@click.option(
+    "--timeout",
+    type=click.FloatRange(min=0, min_open=True),
+    default=20,
+    show_default=True,
+    help="Seconds of silence after which a relay counts as broken for the moment.",
+)
+@_dry_run
+@_yes
+@_json
+@click.pass_context
+def fetch_pieces_command(
+    context, message, device, key, sender, sources, relay, limit, wait, timeout, dry_run, yes, as_json
+):  # fmt: skip
+    """Fetch the pieces that MESSAGE needs from the relays, all relays at the same time.
+
+    A relay is any web server that gives out its folder of pieces. Each piece is checked before it is saved.
+    Run the command again to go on after a break: what is there is checked and kept.
+
+    \b
+    Example:
+      scitex-courier fetch-pieces messages/a.json --device a --key a.pem --sender sender.pub \\
+          --source http://relay-1:8000/pieces --source http://relay-2:8000/pieces --relay from-relays
+    """
+    with _failures():
+        delivery = _received(message, device, key, sender)
+        facts = {"file_id": delivery.file_id, "relay": str(relay)}
+        if dry_run:
+            return _show({"dry_run": True, **facts, "sources": list(sources)}, as_json)
+
+        def progress(there, pieces):
+            click.echo(f"\r{there} of {pieces} pieces", nl=there == pieces, err=True)
+
+        seen = None if as_json or not sys.stderr.isatty() else progress
+        try:
+            counts = fetch(delivery, sources, relay, limit=limit, wait=wait, timeout=timeout, progress=seen)
+        except Incomplete as error:
+            click.echo(f"Error: {error}: no relay had them", err=True)
+            _show({"missing": error.missing, "damaged": error.damaged}, as_json)
+            context.exit(3)
+        _show({**facts, "pieces": delivery.relayed, "from": counts}, as_json)
 
 
 @cli.command("restore-file")
