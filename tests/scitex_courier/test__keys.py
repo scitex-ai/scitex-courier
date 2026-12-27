@@ -63,7 +63,7 @@ def test_a_device_cannot_claim_the_file_of_another(world):
     body = {k: v for k, v in world.message.items() if k != "signature"}
     private = _keys._private(world.folder / "b")
     body["sender"] = _keys._fingerprint(private.public_key())
-    message = {**body, "signature": private.sign(_keys._signed(body), _keys._PSS, _keys._SHA).hex()}
+    message = _keys._sign(private, "message", body)
     # Act
     why = world.untrusted(lambda: world.open(message=message, sender="b"))
     # Assert

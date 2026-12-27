@@ -10,7 +10,7 @@ tags: [scitex-courier-cli-reference]
 | Command | What it does |
 | :--- | :--- |
 | `create-device PRIVATE [--public FILE]` | Makes a key pair |
-| `seal-file SOURCE --relay --side --messages --sender --device NAME=FILE` | Makes the pieces and one message for each device |
+| `seal-file SOURCE --relay --side --messages --sender --device NAME=FILE [--valid-hours]` | Makes the pieces and one message for each device |
 | `list-pieces MESSAGE --device --key --sender` | Names the pieces to fetch from the relays |
 | `fetch-pieces MESSAGE --device --key --sender --source URL --relay [--limit --wait]` | Brings the pieces from the relays |
 | `restore-file MESSAGE --device --key --sender --relay --side --target` | Checks the pieces and writes the file |

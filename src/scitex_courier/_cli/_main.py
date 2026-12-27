@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
 import sys
+import time
 from pathlib import Path
 
 import click
@@ -162,10 +164,17 @@ def _devices(context, option, values):
 )  # fmt: skip
 @click.option("--chunk", type=click.IntRange(min=1024), default=CHUNK, show_default=True, help="Bytes in a piece.")
 @click.option("--side-pieces", type=click.IntRange(min=1), default=1, show_default=True, help="Pieces for --side.")
+@click.option(
+    "--valid-hours",
+    type=click.FloatRange(min=0, min_open=True),
+    help="After so many hours the devices refuse the messages, by their own clock.",
+)
 @_dry_run
 @_yes
 @_json
-def seal_file_command(source, relay, side, messages, sender, devices, chunk, side_pieces, dry_run, yes, as_json):
+def seal_file_command(
+    source, relay, side, messages, sender, devices, chunk, side_pieces, valid_hours, dry_run, yes, as_json
+):  # fmt: skip
     """Encrypt SOURCE into pieces and write one message for each device.
 
     The key exists only inside the messages: a device that is not named here cannot be added later.
@@ -187,12 +196,13 @@ def seal_file_command(source, relay, side, messages, sender, devices, chunk, sid
         facts = {"relay": str(relay), "side": str(side), "messages": [str(t) for t in targets.values()]}
         if dry_run:
             return _show({"dry_run": True, **facts}, as_json)
+        expires = None if valid_hours is None else math.ceil(time.time() + valid_hours * 3600)
         messages.mkdir(parents=True, exist_ok=True)
         delivery = seal(source, relay, side, chunk=chunk, side_pieces=side_pieces)
         written = [relay / name for name in delivery.wanted()] + [side / name for name in delivery.side]
         try:
             for name, target in targets.items():
-                message = json.dumps(wrap(delivery, name, public[name], sender))
+                message = json.dumps(wrap(delivery, name, public[name], sender, expires=expires))
                 with target.open("x", encoding="utf-8") as f:
                     written.append(target)
                     f.write(message)
@@ -200,6 +210,8 @@ def seal_file_command(source, relay, side, messages, sender, devices, chunk, sid
             for path in written:
                 path.unlink(missing_ok=True)
             raise
+        if expires is not None:
+            facts["expires"] = expires
         counts = {"relay_pieces": delivery.relayed, "side_pieces": len(delivery.side)}
         _show({"file_id": delivery.file_id, **facts, **counts}, as_json)
 

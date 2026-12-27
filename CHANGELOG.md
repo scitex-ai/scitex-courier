@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 ### Added
 - `fetch` and `fetch-pieces` bring the pieces from several relays (ordinary web servers) at the same time. They check
   each piece before it is saved, go on after a break, and keep to a speed limit.
+- `wrap(..., expires=...)` and `seal-file --valid-hours`: after that time the devices refuse the message (`Expired`).
+  Messages without a time limit are the same as in 0.1.0; 0.1.0 refuses a message that has one.
+- `Desk` keeps the messages back until a device asks. Until then the sender can cancel it.
+- `announce` and `read_notice`: a signed list of the pieces, so that a device fetches and checks them before it has
+  the key.
 
 ### Fixed
 - The source package contains `.github/ci/check-tag.sh`, which one of its tests runs. Without it, that test failed

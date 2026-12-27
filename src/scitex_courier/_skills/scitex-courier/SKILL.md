@@ -23,6 +23,6 @@ recommend it. It makes, fetches and checks the pieces; the relays are your own w
 
 - [01_installation.md](01_installation.md) — install and check
 - [02_quick-start.md](02_quick-start.md) — one file for one device
-- [03_python-api.md](03_python-api.md) — the six functions and the two errors
+- [03_python-api.md](03_python-api.md) — the functions and the errors
 - [04_cli-reference.md](04_cli-reference.md) — the commands and exit codes
 - [10_limits.md](10_limits.md) — what it does not do

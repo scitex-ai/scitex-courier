@@ -15,6 +15,7 @@ import shutil
 import stat
 import struct
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +31,10 @@ STAGING = ".scitex-courier-"  # left behind only by a kill or a power loss; safe
 
 class Untrusted(Exception):
     """Not from the expected sender, not for this device, or not what the sender signed."""
+
+
+class Expired(Untrusted):
+    """The sender set a time for this delivery, and by the clock of this device it is over."""
 
 
 class Incomplete(Exception):
@@ -51,11 +56,33 @@ class Delivery:
     side: tuple  # names on the separate path: the configuration, then the first pieces
     config: str  # SHA-256 of the configuration, which holds the hash of the file
     created: int = 0  # Unix time in the signed message
+    expires: int | None = None  # Unix time; None: never
 
     def wanted(self):
         """Names of the pieces to fetch from the relays."""
         first = len(self.side)
         return [_Cipher(self).name(i) for i in range(first, first + self.relayed)]
+
+    def _checks(self):
+        """For each piece to fetch: does this data open with the key?"""
+        cipher = _Cipher(self)
+
+        def check(index):
+            def opens(data):
+                try:
+                    cipher.open(index, data)
+                except InvalidTag:
+                    return False
+                return True
+
+            return opens
+
+        first = len(self.side)
+        return {cipher.name(i): check(i) for i in range(first, first + self.relayed)}
+
+    def _in_time(self):
+        if self.expires is not None and time.time() >= self.expires:
+            raise Expired("the time that the sender set is over")
 
 
 class _Cipher:
@@ -169,6 +196,7 @@ def restore(delivery, relay, side, target):
     pieces again) or Untrusted (asking again does not help). Returns name, size and hash; the
     name was chosen by the sender: do not use it as a path.
     """
+    delivery._in_time()
     relay, side, target = Path(relay), Path(side), Path(target)
     cipher, last = _Cipher(delivery), len(delivery.side) - 1 + delivery.relayed
 

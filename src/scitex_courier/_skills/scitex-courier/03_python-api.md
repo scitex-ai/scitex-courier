@@ -16,7 +16,21 @@ tags: [scitex-courier-python-api]
 | `fetch(delivery, sources, relay)` | Brings the pieces from relays (web servers), all at once; goes on where it stopped |
 | `restore(delivery, relay, side, target)` | Checks every piece, then writes the file |
 
+To cancel a device until it has the key:
+
+| Function | What it does |
+| :--- | :--- |
+| `Desk(folder, sender_private)` | The sender's desk; it keeps no key of a file |
+| `Desk.hold(delivery, devices, expires=None)` | Keeps one message for each device |
+| `Desk.cancel(file_id, device)` | `True`: this device never gets the key. `False`: too late |
+| `Desk.answer(request)` | The message for the device that asks, or `Refused` |
+| `Desk.states(file_id)`, `Desk.files()` | Who waits, has the key, is cancelled or expired |
+| `announce(delivery, relay, sender_private)` | A signed list of the pieces, without a key |
+| `read_notice(notice, sender_public)` | Checks that list; give the result to `fetch` |
+| `request_key(file_id, device, device_private)` | The signed request of a device |
+
 - `Delivery.wanted()` names the pieces to fetch from the relays.
 - `Incomplete` has `.missing` and `.damaged`: fetch those pieces again.
+- `Expired` is an `Untrusted`: the time that the sender set (`wrap(..., expires=...)`) is over.
 - `Untrusted` means the other side or the content: fetching again does not help.
 - `ValueError` and `OSError` are faults on your own side, such as a key file that cannot be read.

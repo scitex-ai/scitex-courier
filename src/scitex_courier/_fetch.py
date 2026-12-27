@@ -14,9 +14,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from cryptography.exceptions import InvalidTag
-
-from ._fragments import STAGING, TAG, Incomplete, _Cipher, _read
+from ._fragments import STAGING, TAG, Incomplete, _read
 
 _BLOCK = 16 * 1024
 _REST = 30  # seconds: the longest rest before a relay that had nothing new is asked again
@@ -87,7 +85,7 @@ class _Round:
     """What all workers share. Everything here is read and changed under ``self.changed``."""
 
     def __init__(self, left, sources, timeout):
-        self.left = left  # name -> index of the pieces that are still to come
+        self.left = left  # name -> check, for the pieces that are still to come
         self.order = sorted(left)  # the order of the names says nothing about the order in the file
         self.changed = threading.Condition()
         self.over = threading.Event()
@@ -136,6 +134,7 @@ class _Round:
 def fetch(delivery, sources, relay, *, limit=None, wait=60, timeout=20, progress=None):
     """Bring the pieces of ``delivery`` from the relays into the folder ``relay``; then call ``restore``.
 
+    ``delivery`` can also be a Notice: then the pieces are fetched and checked before the device has the key.
     ``sources`` are the addresses of the relays; all of them are asked at the same time. Pieces that are
     already in the folder are checked and kept, so that calling again goes on where it stopped.
 
@@ -153,31 +152,25 @@ def fetch(delivery, sources, relay, *, limit=None, wait=60, timeout=20, progress
     if (limit is not None and limit <= 0) or wait < 0 or timeout <= 0:
         raise ValueError("limit and timeout must be above 0, and wait not below 0")
     relays = {source: _Relay(source, timeout) for source in sources}
-    relay, cipher, size = Path(relay), _Cipher(delivery), delivery.chunk + TAG
+    delivery._in_time()
+    relay, size, checks = Path(relay), delivery.chunk + TAG, delivery._checks()
     relay.mkdir(parents=True, exist_ok=True)
 
-    def genuine(index, data):
-        try:
-            cipher.open(index, data)
-        except InvalidTag:
-            return False
-        return True
-
-    def there(index, name):
+    def there(name):
         try:
             data = _read(relay / name, size)
         except FileNotFoundError:
             return False
-        return data is not None and genuine(index, data)
+        return data is not None and checks[name](data)
 
-    names = delivery.wanted()
-    left = {name: index for index, name in enumerate(names, len(delivery.side)) if not there(index, name)}
+    names = list(checks)
+    left = {name: check for name, check in checks.items() if not there(name)}
     shared, pace = _Round(left, sources, timeout), _Pace(limit)
 
     def work(source):
         rest = 1
         while not shared.over.is_set():
-            new = _one_pass(shared, relays[source], source, pace, size, genuine, relay)
+            new = _one_pass(shared, relays[source], source, pace, size, relay)
             with shared.changed:
                 shared.passes[source] += 1
                 shared.changed.notify_all()
@@ -232,11 +225,11 @@ def _watch(shared, wait, total, progress):
         told = now
 
 
-def _one_pass(shared, line, source, pace, size, genuine, folder):
+def _one_pass(shared, line, source, pace, size, folder):
     """Ask one relay for every piece that is still to come. True if it had at least one."""
     new = False
     for name in shared.one_pass():
-        index = shared.left.get(name)
+        check = shared.left.get(name)
 
         def read(answer, most, name=name):
             data = bytearray()
@@ -253,7 +246,7 @@ def _one_pass(shared, line, source, pace, size, genuine, folder):
             data = line.get(name, size, read)
         except (OSError, http.client.HTTPException):
             broken = True
-        good = data is not None and index is not None and genuine(index, data)
+        good = data is not None and check is not None and check(data)
         if good:
             _save(folder, name, data)  # before it counts as there
         with shared.changed:

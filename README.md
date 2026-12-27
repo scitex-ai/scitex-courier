@@ -72,6 +72,26 @@ courier.fetch(delivery, ["http://relay-1:8000/pieces", "http://relay-2:8000/piec
 - **Leaves room on the line.** `limit` is the highest speed of all relays together, in bytes per second.
 - **Checked on arrival.** A piece that does not open with the key is never saved.
 
+### Cancel a device until it has the key
+
+```python
+# sender: the desk keeps one message for each device, and no key of the file
+desk = courier.Desk("desk", "sender.pem")
+desk.hold(delivery, {"a": public_a, "b": public_b}, expires=int(time.time()) + 7 * 86400)
+notice = courier.announce(delivery, "to-relays", "sender.pem")  # no key inside: it may take any way
+desk.cancel(delivery.file_id, "b")  # True: b never gets the key from this desk. False: too late
+
+# receiver a: fetch and check everything first, ask for the key last
+known = courier.read_notice(notice, public_sender)
+courier.fetch(known, ["http://relay-1:8000/pieces"], "from-relays")
+request = courier.request_key(known.file_id, "a", "a.pem")
+
+# sender
+message = desk.answer(request)  # Refused if a was cancelled or the time is over
+```
+
+How the notice, the request and the message travel is up to you.
+
 ## Installation
 
 ```bash
@@ -97,7 +117,7 @@ flowchart LR
 
 <br>
 
-`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, as in the Quick Start. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
+`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, and `Desk` with `announce`, `read_notice` and `request_key`, as above. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
 
 </details>
 
@@ -135,8 +155,11 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 - It does not hide how large the file is, or that something is being sent.
 - `fetch` hides the content from a relay, not the visit: a relay sees who asks, when, and which pieces belong together. Over `http://` everybody on the line sees that too.
 - A relay can hold back pieces or send them slowly. `fetch` then takes them from the others; if there is no other, you wait.
-- It does not take a key back: a device that has opened the message keeps the key, and with it every piece it can get.
-- An old message stays valid. Remember the `file_id` you have accepted, or look at `created`.
+- It does not take a key back: a device that has the message keeps the key, and with it every piece it can get. With `Desk` you can cancel a device until then, not after.
+- A time limit (`expires`) is a rule that the program of the device keeps, by the clock of the device. It is not a lock: whoever has the message and another program, or sets the clock back, can still open it.
+- Cancelling deletes the message at the desk. Copies of the desk folder (a backup, a snapshot) still have it.
+- The desk believes a device that asks early. That all pieces have arrived is a promise of the device.
+- A message without a time limit stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.
 - `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or a power loss, a file or folder `.scitex-courier-…` can stay beside your folders; during `restore` it can hold readable text. Delete it.
 

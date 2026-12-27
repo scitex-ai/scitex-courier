@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import pytest
 
@@ -179,6 +180,16 @@ def test_a_dry_run_makes_no_key(run, tmp_path):
     run("create-device", private, "--dry-run")
     # Assert
     assert not private.exists()
+
+
+def test_a_time_limit_is_in_every_message(desk):
+    # Arrange
+    before = time.time()
+    # Act
+    desk.seal("--valid-hours", 2, devices=("a", "b"))
+    # Assert
+    left = [json.loads(p.read_bytes())["expires"] - before for p in desk.messages.iterdir()]
+    assert [7200 <= seconds < 7300 for seconds in left] == [True, True]
 
 
 # ---- fetching from relays ----
