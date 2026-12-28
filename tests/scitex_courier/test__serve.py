@@ -136,6 +136,16 @@ def test_a_foreign_web_page_cannot_read_the_status_under_its_own_name(visit, sta
     assert (code, b"outgoing" in content) == (403, False)
 
 
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "localhost:80"])
+def test_this_machine_may_read_the_status(visit, status, host):
+    # Arrange
+    headers = {"Host": host}
+    # Act
+    code, _, _ = visit(status, "/status", headers=headers)
+    # Assert
+    assert code == 200
+
+
 def test_the_status_listens_on_this_machine_only(status):
     # Arrange
     server = status

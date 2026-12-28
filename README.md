@@ -140,6 +140,14 @@ uv pip install scitex-courier
 
 Needs Linux or macOS and Python 3.11 or later. `scitex-courier[all]` adds only the command `install-shell-completion` and brings many more packages with it.
 
+### Does it work on this machine?
+
+```bash
+scitex-courier check-machine --size 1024 --folder /data
+```
+
+It makes a file of 1024 MiB and delivers it several times inside this machine: with a relay that changes every piece, a line that breaks in every third piece, a speed limit, a stop in the middle, a cancelled device and changed messages. It prints PASS or FAIL for each, the speed and the highest memory use.
+
 ### Container
 
 ```bash
@@ -166,7 +174,7 @@ flowchart LR
 
 <br>
 
-`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, `Desk` with `announce`, `read_notice` and `request_key`, `Inbox`, `PieceServer` and `StatusServer`, as above. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
+`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, `Desk` with `announce`, `read_notice` and `request_key`, `Inbox`, `PieceServer`, `StatusServer` and `check_machine`, as above. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
 
 </details>
 

@@ -47,6 +47,7 @@ class Inbox:
         place, target = self._place(file_id), self._place(file_id) / "restored"
         if target.exists():
             return target
+        (place / "refused").unlink(missing_ok=True)  # the desk may think otherwise now, or a clock was wrong
         try:
             if not (place / "message").exists():
                 fetch(self._notice(file_id), relays, place / "relay", **options)

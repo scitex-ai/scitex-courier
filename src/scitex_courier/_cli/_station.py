@@ -16,6 +16,7 @@ from .. import (
     PieceServer,
     StatusServer,
     announce,
+    check_machine,
     seal,
 )
 from .._fragments import CHUNK
@@ -63,13 +64,15 @@ def offer_file_command(source, desk, relay, side, notice, sender, devices, chunk
         expires = None if valid_hours is None else math.ceil(time.time() + valid_hours * 3600)
         public = {name: path.read_bytes() for name, path in devices.items()}
         delivery = seal(source, relay, side, chunk=chunk)
+        written = [relay / name for name in delivery.wanted()] + [side / name for name in delivery.side]
         try:
             text = json.dumps(announce(delivery, relay, sender))
-            Desk(desk, sender).hold(delivery, public, expires=expires)
             with notice.open("x", encoding="utf-8") as f:
+                written.append(notice)
                 f.write(text)
+            Desk(desk, sender).hold(delivery, public, expires=expires)  # last: the desk knows only what can be sent
         except BaseException:  # nobody could use the pieces
-            for path in [relay / name for name in delivery.wanted()] + [side / name for name in delivery.side]:
+            for path in written:
                 path.unlink(missing_ok=True)
             raise
         _show({"file_id": delivery.file_id, **facts, "expires": expires}, as_json)
@@ -153,6 +156,34 @@ def receive_file_command(
             _show({"missing": error.missing, "damaged": error.damaged}, as_json)
             context.exit(3)
         _show({"file_id": file_id, "path": str(path)}, as_json)
+
+
+@cli.command("check-machine")
+@click.option("--size", type=click.IntRange(min=8), default=16, show_default=True, help="MiB of the file.")
+@click.option("--folder", type=_FOLDER, help="Where to work, if not in the temporary folder of the system.")
+@_json
+@click.pass_context
+def check_machine_command(context, size, folder, as_json):
+    """Try whole deliveries on this machine, with lying relays, broken lines and other faults.
+
+    It works in a temporary folder and with connections inside this machine only. The folder needs space for
+    about four times --size. Exit code 1: a trial failed.
+
+    \b
+    Example:
+      scitex-courier check-machine --size 1024 --folder /data
+    """
+    with _failures():
+        facts = check_machine(folder, size=size)
+    if as_json:
+        _show(facts, as_json)
+    else:
+        for trial in facts["trials"]:
+            click.echo(f"{'PASS' if trial['passed'] else 'FAIL'}  {trial['trial']}: {trial['result']}")
+        click.echo(f"{facts['machine']}, {facts['system']}, Python {facts['python']}")
+        click.echo(f"file {facts['file_mib']} MiB, highest memory use {facts['peak_memory_mib']} MiB")
+    if not facts["passed"]:
+        context.exit(1)
 
 
 def _run(server, facts, as_json):

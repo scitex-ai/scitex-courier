@@ -1,7 +1,7 @@
 ---
 description: |
   [TOPIC] CLI Reference
-  [DETAILS] create-device, seal-file, list-pieces, fetch-pieces, restore-file, offer-file, cancel-device, receive-file, serve-pieces, serve-status, their options and exit codes.
+  [DETAILS] create-device, seal-file, list-pieces, fetch-pieces, restore-file, offer-file, cancel-device, receive-file, serve-pieces, serve-status, check-machine, their options and exit codes.
 tags: [scitex-courier-cli-reference]
 ---
 
@@ -19,6 +19,7 @@ tags: [scitex-courier-cli-reference]
 | `serve-pieces --port [--host --relay --side --desk --sender]` | Gives the pieces and the key to other machines |
 | `receive-file NOTICE --inbox --device --key --sender --source URL --desk URL` | Pieces first, key last, then the file |
 | `serve-status --port [--inbox … --desk …]` | A page with the state of all deliveries, for this machine |
+| `check-machine [--size MIB --folder DIR]` | Tries deliveries with planted faults on this machine |
 
 `scitex-courier --passphrase-file FILE COMMAND …` gives the passphrase of your private key.
 

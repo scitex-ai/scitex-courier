@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import scitex_courier as courier
+from scitex_courier._cli import _station
 
 
 class Station:
@@ -142,6 +143,21 @@ def test_a_server_without_all_it_needs_does_not_start(run, arguments):
     assert done.exit_code == 2
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
+def test_an_offer_that_fails_leaves_nothing_behind(desk):
+    # Arrange
+    place = desk.folder / "desk"
+    place.mkdir(mode=0o500)
+    paths = ("--desk", place, "--relay", desk.relay, "--side", desk.side, "--notice", desk.folder / "n")
+    # Act
+    done = desk.run(
+        "offer-file", desk.source, *paths, "--sender", desk.key["sender"], "--device", f"a={desk.public['a']}"
+    )
+    # Assert
+    left = [*desk.relay.iterdir(), *desk.side.iterdir()]
+    assert (done.exit_code, left, (desk.folder / "n").exists()) == (1, [], False)
+
+
 def test_a_notice_is_never_replaced(station):
     # Arrange
     desk, before = station.desk, station.notice.read_bytes()
@@ -152,3 +168,15 @@ def test_a_notice_is_never_replaced(station):
     )
     # Assert
     assert (done.exit_code, station.notice.read_bytes() == before) == (2, True)
+
+
+@pytest.mark.parametrize(("passed", "word", "code"), [(True, "PASS", 0), (False, "FAIL", 1)])
+def test_the_trials_of_the_machine_give_the_exit_code(desk, monkeypatch, passed, word, code):
+    # Arrange
+    facts = {"machine": "m", "system": "s", "python": "3", "file_mib": 8, "peak_memory_mib": 1, "passed": passed}
+    facts["trials"] = [{"trial": "t", "passed": passed, "result": "r"}]
+    monkeypatch.setattr(_station, "check_machine", lambda folder, size: facts)
+    # Act
+    done = desk.run("check-machine")
+    # Assert
+    assert (done.exit_code, done.stdout.split()[0]) == (code, word)

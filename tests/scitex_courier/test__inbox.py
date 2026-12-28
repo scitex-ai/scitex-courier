@@ -117,6 +117,23 @@ def test_a_cancelled_device_has_the_pieces_but_no_file(pair):
     )
 
 
+def test_a_refusal_is_forgotten_when_the_desk_gives_the_key_after_all(pair, monkeypatch):
+    # Arrange
+    give = pair.desk.answer
+
+    def refuse(request):
+        raise courier.Refused("expired")
+
+    pair.desk.answer = refuse
+    pair.world.refused(courier.Refused, pair.receive)
+    pair.desk.answer = give
+    before = pair.state()
+    # Act
+    pair.receive()
+    # Assert
+    assert (before, pair.state()) == ("refused", "restored")
+
+
 def test_a_piece_that_rots_after_it_arrived_is_fetched_again(pair, monkeypatch):
     # Arrange
     real, spoiled = courier._inbox.restore, []

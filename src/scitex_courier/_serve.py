@@ -108,7 +108,7 @@ class StatusServer(_Server):
         super().__init__("127.0.0.1", port)
 
     def get(self, visit):
-        host = visit.headers.get("Host", "").rpartition(":")[0]
+        host = visit.headers.get("Host", "").partition(":")[0]
         if host not in ("127.0.0.1", "localhost"):  # a foreign web page must not read it under its own name
             return visit.reply(403, {"error": "only for this machine"})
         if visit.path == "/":

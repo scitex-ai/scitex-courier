@@ -94,6 +94,8 @@ class Desk:
         self._folder, self._sender = Path(folder), sender_private
         self._folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.log = Log(self._folder / "log.jsonl")
+        # apart and small: whoever can reach the desk could otherwise push the real events out of the log
+        self._strangers = Log(self._folder / "strangers.jsonl", most=1024 * 1024)
 
     def hold(self, delivery, devices, *, expires=None):
         """Keep one message for each device (``devices``: name -> public key).
@@ -120,24 +122,33 @@ class Desk:
         seconds the clocks of the two sides may differ.
         """
         try:
-            file_id, device = request["file"], request["device"]
-        except (KeyError, TypeError):
-            raise Untrusted("not a request") from None
-        try:
-            message = self._answer(request, file_id, device, skew)
+            file_id, device = self._asks(request, skew)
         except (Refused, Untrusted) as error:
-            about = {"file": file_id, "device": device} if _matches(_ID, file_id) and _matches(_NAME, device) else {}
-            self.log.write("key_refused", why=str(error)[:300], **about)
+            self._strangers.write("not_answered", why=str(error)[:300])
+            raise
+        try:
+            message = self._give(file_id, device)
+        except Refused as error:
+            self.log.write("key_refused", file=file_id, device=device, why=str(error))
             raise
         self.log.write("key_given", file=file_id, device=device)
         return message
 
-    def _answer(self, request, file_id, device, skew):
+    def _asks(self, request, skew):
+        """The file and the device of a request that this device signed itself, not long ago."""
+        try:
+            file_id, device = request["file"], request["device"]
+        except (KeyError, TypeError):
+            raise Untrusted("not a request") from None
+        _, entry = self._facts(file_id, device)
+        body = _check(_public(entry["key"].encode()), "request", request, {"file", "device", "at"})
+        if type(body["at"]) is not int or abs(time.time() - body["at"]) > skew:
+            raise Untrusted("the request is old, or a clock is wrong")
+        return file_id, device
+
+    def _give(self, file_id, device):
         with self._locked():
             facts, entry = self._facts(file_id, device)
-            body = _check(_public(entry["key"].encode()), "request", request, {"file", "device", "at"})
-            if type(body["at"]) is not int or abs(time.time() - body["at"]) > skew:
-                raise Untrusted("the request is old, or a clock is wrong")
             if entry["state"] == "cancelled":
                 raise Refused("cancelled")
             if _late(facts):

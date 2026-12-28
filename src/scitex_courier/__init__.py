@@ -12,6 +12,7 @@ from ._inbox import Inbox
 from ._keys import create_device, unwrap, wrap
 from ._locks import KeyFile
 from ._serve import PieceServer, StatusServer
+from ._trial import check_machine
 
 try:
     __version__ = _version("scitex-courier")
@@ -32,6 +33,7 @@ __all__ = [
     "Untrusted",
     "__version__",
     "announce",
+    "check_machine",
     "create_device",
     "fetch",
     "read_notice",

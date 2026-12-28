@@ -190,7 +190,7 @@ def test_a_killed_program_goes_on_where_it_stopped(make_world, start, goal):
 # ---- relays that lie, stall or are gone ----
 def test_a_changed_piece_is_never_saved_and_is_named(world, start, goal):
     # Arrange
-    relay = start(world.relay, lambda _, data: b"x" + data[1:])
+    relay = start(world.relay, lambda _, data: bytes([data[0] ^ 1]) + data[1:])
     # Act
     found = world.incomplete(lambda: fetch(world, [relay], goal))
     # Assert
@@ -214,7 +214,7 @@ def test_a_relay_that_swaps_two_pieces_is_noticed(world, start, goal):
 
 def test_an_honest_relay_makes_up_for_a_lying_one(world, start, goal):
     # Arrange
-    liar = start(world.relay, lambda _, data: b"x" + data[1:])
+    liar = start(world.relay, lambda _, data: bytes([data[0] ^ 1]) + data[1:])
     # Act
     counts = fetch(world, [liar, start(world.relay)], goal, wait=5)
     # Assert

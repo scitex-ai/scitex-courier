@@ -231,3 +231,45 @@ def test_a_dry_run_of_fetching_asks_no_relay(sealed, start):
     sealed.receive("fetch-pieces", "--source", relay.url, "--relay", sealed.folder / "arrived", "--dry-run")
     # Assert
     assert (relay.asked, (sealed.folder / "arrived").exists()) == ([], False)
+
+
+# ---- a private key with a passphrase ----
+
+
+@pytest.fixture
+def word(desk):
+    """The device a gets a key with a passphrase; gives the file with the passphrase."""
+    word = desk.folder / "word"
+    word.write_text("correct horse\n")
+    key, public = desk.folder / "locked.pem", desk.folder / "locked.pub"
+    done = desk.run("--passphrase-file", word, "create-device", key, "--public", public)
+    assert done.exit_code == 0, done.output
+    desk.key["a"], desk.public["a"] = key, public
+    desk.seal()
+    return word
+
+
+def restore_with(desk, *options):
+    who = ("--device", "a", "--key", desk.key["a"], "--sender", desk.public["sender"])
+    where = ("--relay", desk.relay, "--side", desk.side, "--target", desk.target)
+    return desk.run(*options, "restore-file", desk.messages / "a.json", *who, *where)
+
+
+def test_a_key_with_a_passphrase_opens_with_it(desk, word):
+    # Arrange
+    options = ("--passphrase-file", word)
+    # Act
+    done = restore_with(desk, *options)
+    # Assert
+    assert (done.exit_code, desk.target.read_bytes()) == (0, desk.source.read_bytes())
+
+
+@pytest.mark.parametrize(("content", "code"), [(None, 1), ("wrong\n", 1), ("\n", 2), ("", 2)])
+def test_a_key_with_a_passphrase_stays_shut_without_it(desk, word, content, code):
+    # Arrange
+    options = ("--passphrase-file", word) if content is not None else ()
+    word.write_text(content or "")
+    # Act
+    done = restore_with(desk, *options)
+    # Assert
+    assert (done.exit_code, desk.target.exists()) == (code, False)

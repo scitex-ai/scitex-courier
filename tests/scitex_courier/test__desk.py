@@ -197,6 +197,16 @@ def test_of_two_programs_at_once_exactly_one_wins(world, held, turn):
     assert outcome["cancel"] != outcome["answer"]
 
 
+def test_strangers_cannot_push_the_real_events_out_of_the_log(world, held):
+    # Arrange
+    for request in ({"file": "0" * 32, "device": "a"}, ask(world, "a", key="b"), None):
+        world.refused((courier.Refused, courier.Untrusted), lambda request=request: held.answer(request))
+    # Act
+    events = [event["event"] for event in held.log.last()]
+    # Assert
+    assert events == ["held"]
+
+
 # ---- a time limit ----
 def test_an_expired_key_is_not_given_out(world, desk, monkeypatch):
     # Arrange
@@ -284,7 +294,7 @@ def test_a_device_fetches_everything_before_it_asks_for_the_key(world, held, sta
 def test_a_damaged_piece_is_noticed_without_the_key(world, start):
     # Arrange
     known = courier.read_notice(notice(world), world.public["sender"])
-    relay = start(world.relay, lambda _, data: b"x" + data[1:])
+    relay = start(world.relay, lambda _, data: bytes([data[0] ^ 1]) + data[1:])
     # Act
     found = world.incomplete(lambda: courier.fetch(known, [relay.url], world.folder / "arrived", wait=0))
     # Assert
