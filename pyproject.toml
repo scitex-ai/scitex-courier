@@ -84,6 +84,7 @@ include = [
     "/CONTRIBUTING.md",
     "/CHANGELOG.md",
     "/.github/ci/check-tag.sh",
+    "/containers",
 ]
 artifacts = ["src/scitex_courier/_sphinx_html"]
 

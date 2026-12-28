@@ -140,6 +140,15 @@ uv pip install scitex-courier
 
 Needs Linux or macOS and Python 3.11 or later. `scitex-courier[all]` adds only the command `install-shell-completion` and brings many more packages with it.
 
+### Container
+
+```bash
+docker build -f containers/Dockerfile -t scitex-courier .
+docker run --rm -v "$PWD:/data" --user "$(id -u):$(id -g)" scitex-courier --help
+```
+
+The container holds Python, what the program needs, and nothing else: no shell and no package manager. The build writes the licence of every part into `/licences.json` and fails when a part other than scitex-courier itself is under the GPL, LGPL or AGPL. The list names packages; it does not look inside their compiled files. Built and tried on x86-64 only. The lock `tpm` does not work in it.
+
 ## Architecture
 
 ```mermaid
