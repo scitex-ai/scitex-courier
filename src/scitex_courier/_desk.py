@@ -16,16 +16,17 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._fragments import Untrusted, _sync
+from ._fragments import MOST_CHUNK, MOST_PIECES, Untrusted, _sync
 from ._keys import _check, _fingerprint, _private, _public, _sign, wrap
 from ._log import Log
 
 _NAME = re.compile(r"\w[\w.-]{0,99}")
+_MOST = 8 * 1024 * 1024  # bytes: the longest message that an inbox takes from a desk
 _ID, _HASH = re.compile("[0-9a-f]{32}"), re.compile("[0-9a-f]{64}")
 
 
 class Refused(Exception):
-    """The desk does not give the key: cancelled, expired, or not a device of this file."""
+    """The desk does not give the key: cancelled or expired. Also: no such file or device at this desk."""
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,7 @@ def announce(delivery, relay, sender_private):
     return _sign(private, "notice", {**body, "sender": _fingerprint(private.public_key())})
 
 
-def read_notice(notice, sender_public, *, max_chunk=64 * 1024 * 1024, max_pieces=1 << 20):
+def read_notice(notice, sender_public, *, max_chunk=MOST_CHUNK, max_pieces=MOST_PIECES):
     """Check a notice and return it as Notice for ``fetch``; raises Untrusted."""
     body = _check(_public(sender_public), "notice", notice, {"file", "chunk", "pieces", "sender"})
     pieces, chunk = body["pieces"], body["chunk"]
@@ -88,9 +89,12 @@ def request_key(file_id, device, device_private):
 
 
 class Desk:
-    """The messages of one sender in ``folder``. Several programs may use one folder at the same time."""
+    """The messages of one sender in ``folder``. Several programs may use one folder at the same time.
 
-    def __init__(self, folder, sender_private):
+    Only ``hold`` needs the private key of the sender: leave it away on the machine that answers the devices.
+    """
+
+    def __init__(self, folder, sender_private=None):
         self._folder, self._sender = Path(folder), sender_private
         self._folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.log = Log(self._folder / "log.jsonl")
@@ -104,7 +108,13 @@ class Desk:
         """
         if not devices or not all(_matches(_NAME, name) for name in devices):
             raise ValueError("at least one device; a name has letters, digits, '_', '.' and '-'")
+        if len({name.casefold() for name in devices}) < len(devices):  # one file on a disk that ignores the case
+            raise ValueError("two names of devices differ only in upper and lower case")
+        if self._sender is None:
+            raise ValueError("this desk has no private key of the sender: it cannot take a new file")
         messages = {name: wrap(delivery, name, pem, self._sender, expires=expires) for name, pem in devices.items()}
+        if max(len(json.dumps(message)) for message in messages.values()) > _MOST:
+            raise ValueError("too many pieces on the separate path: the message is too long for an inbox")
         states = {name: {"state": "waiting", "key": pem.decode()} for name, pem in devices.items()}
         with self._locked():
             place = self._folder / delivery.file_id
@@ -118,14 +128,15 @@ class Desk:
     def answer(self, request, *, skew=300):
         """The message for the device that asks.
 
-        Raises Refused, or Untrusted when the request does not come from that device. ``skew``: how many
-        seconds the clocks of the two sides may differ.
+        Raises Refused when it is cancelled or the time is over, and Untrusted when the request does not come
+        from a device of the file; which of its parts was wrong is not said, so that nobody can try out names.
+        ``skew``: how many seconds the clocks of the two sides may differ.
         """
         try:
             file_id, device = self._asks(request, skew)
         except (Refused, Untrusted) as error:
             self._strangers.write("not_answered", why=str(error)[:300])
-            raise
+            raise Untrusted("not a request of a device of this file") from None
         try:
             message = self._give(file_id, device)
         except Refused as error:

@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
 import re
+import socket
+import threading
 from pathlib import Path
 
-from ._desk import _ID, Refused, _matches, _write, read_notice, request_key
+from ._desk import _ID, _MOST, Refused, _matches, _write, read_notice, request_key
 from ._fetch import _Relay, fetch
 from ._fragments import TAG, Expired, Incomplete, Untrusted, restore
 from ._keys import unwrap
 from ._log import Log
 
 _WORDS = re.compile("[a-zA-Z ]{1,60}")  # all that is shown of what another machine says
-_MOST = 64 * 1024 * 1024  # bytes: the longest message a desk may send
 
 
 class Inbox:
@@ -44,29 +46,43 @@ class Inbox:
         (address), then the check and the file. After an error or a restart call it again: it goes on where
         it stopped. ``options`` are those of ``fetch``. Raises Incomplete, Refused, Untrusted or OSError.
         """
-        place, target = self._place(file_id), self._place(file_id) / "restored"
+        place, target, delivery = self._place(file_id), self._place(file_id) / "restored", None
         if target.exists():
             return target
         (place / "refused").unlink(missing_ok=True)  # the desk may think otherwise now, or a clock was wrong
         try:
-            if not (place / "message").exists():
-                fetch(self._notice(file_id), relays, place / "relay", **options)
+            known = self._notice(file_id)
+            delivery = self._held(known)
+            if delivery is None:
+                fetch(known, relays, place / "relay", **options)
                 self.log.write("pieces_arrived", file=file_id)
-                self._ask(file_id, desk, options.get("timeout", 20))
-            delivery = self._open(file_id)
+                delivery = self._ask(known, desk, options.get("timeout", 20))
             fetch(delivery, [_under(desk, "side")], place / "side", side=True, **options)
             try:
                 facts = restore(delivery, place / "relay", place / "side", target)
             except Incomplete:  # a piece was lost or damaged on this disk after it had arrived
-                fetch(delivery, relays, place / "relay", **options)
+                fetch(known, relays, place / "relay", **options)
                 facts = restore(delivery, place / "relay", place / "side", target)
-        except (Incomplete, Refused, Untrusted, OSError) as error:
-            self.log.write("stopped", file=file_id, why=type(error).__name__, detail=str(error)[:300])
-            if isinstance(error, (Refused, Expired)):
-                _write(place / "refused", str(error)[:300])
+        except Expired as error:
+            self._stopped(place, error)
             raise
-        self.log.write("restored", file=file_id, size=facts["size"], sha256=facts["sha256"])
+        except Untrusted as error:
+            if delivery is not None:  # the notice vouches for the other pieces, not for these: fetch them anew
+                for name in delivery.side:
+                    (place / "side" / name).unlink(missing_ok=True)
+            self._stopped(place, error)
+            raise
+        except (Incomplete, Refused, OSError) as error:
+            self._stopped(place, error)
+            raise
+        # not its hash: the log is shown to every user of this machine, who could compare a guessed file
+        self.log.write("restored", file=file_id, size=facts["size"])
         return target
+
+    def _stopped(self, place, error):
+        self.log.write("stopped", file=place.name, why=type(error).__name__, detail=str(error)[:300])
+        if isinstance(error, (Refused, Expired)):
+            _write(place / "refused", str(error)[:300])
 
     def files(self):
         """The numbers of all files that are expected or here."""
@@ -96,23 +112,37 @@ class Inbox:
     def _notice(self, file_id):
         return read_notice(json.loads((self._place(file_id) / "notice").read_bytes()), self._sender)
 
-    def _open(self, file_id):
-        message = json.loads((self._place(file_id) / "message").read_bytes())
+    def _open(self, message, known):
         delivery = unwrap(message, self._device, self._private, self._sender)
-        if delivery.file_id != file_id or set(delivery.wanted()) != self._notice(file_id).pieces.keys():
+        if delivery.file_id != known.file_id or set(delivery.wanted()) != known.pieces.keys():
             raise Untrusted("the message does not belong to the notice")
         return delivery
 
-    def _ask(self, file_id, desk, timeout):
-        status, answer = _post(_under(desk, "key"), request_key(file_id, self._device, self._private), timeout)
+    def _held(self, known):
+        """The delivery of the message that is here already; None if there is none that fits."""
+        try:
+            return self._open(json.loads((self._place(known.file_id) / "message").read_bytes()), known)
+        except FileNotFoundError:
+            return None
+        except Expired:
+            raise
+        except Untrusted:
+            return None
+
+    def _ask(self, known, desk, timeout):
+        request = request_key(known.file_id, self._device, self._private)
+        status, answer = _post(_under(desk, "key"), request, timeout)
         if status == 403:
             why = answer.get("error") if type(answer) is dict else None
             raise Refused(why if _matches(_WORDS, why) else "refused")
+        if status == 400:
+            raise ConnectionError("the desk does not know this file for this device and key, or a clock is wrong")
         if status != 200:
             raise ConnectionError(f"the desk answered {status}")
-        unwrap(answer, self._device, self._private, self._sender)  # nothing is kept before it is checked
-        _write(self._place(file_id) / "message", answer)
-        self.log.write("key_arrived", file=file_id)
+        delivery = self._open(answer, known)  # nothing is kept before it is checked: a wrong one would stay
+        _write(self._place(known.file_id) / "message", answer)
+        self.log.write("key_arrived", file=known.file_id)
+        return delivery
 
 
 def _under(address, name):
@@ -129,8 +159,12 @@ def _present(folder, size):
 
 
 def _post(address, content, timeout):
-    """Status and JSON answer. No redirects, no proxy, and not more than a fixed number of bytes."""
+    """Status and JSON answer. No redirects, no proxy, and a limit for the bytes and for the whole time."""
     line = _Relay(address, timeout)
+    line.line.connect()
+    end = threading.Timer(3 * timeout, _cut, (line.line.sock,))  # the timeout alone allows a byte now and then
+    end.daemon = True
+    end.start()
     try:
         line.line.request("POST", line.folder, json.dumps(content), {"Content-Type": "application/json"})
         answer = line.line.getresponse()
@@ -141,4 +175,10 @@ def _post(address, content, timeout):
     except (http.client.HTTPException, ValueError, RecursionError) as error:
         raise ConnectionError(f"the desk did not answer properly: {error}") from None
     finally:
+        end.cancel()
         line.close()
+
+
+def _cut(line):
+    with contextlib.suppress(OSError):
+        line.shutdown(socket.SHUT_RDWR)

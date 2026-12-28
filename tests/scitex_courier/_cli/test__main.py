@@ -273,3 +273,24 @@ def test_a_key_with_a_passphrase_stays_shut_without_it(desk, word, content, code
     done = restore_with(desk, *options)
     # Assert
     assert (done.exit_code, desk.target.exists()) == (code, False)
+
+
+def test_a_message_over_its_time_has_the_exit_code_of_a_refusal(desk, monkeypatch):
+    # Arrange
+    now = time.time()
+    desk.seal("--valid-hours", 1, devices=("b",))
+    monkeypatch.setattr(time, "time", lambda: now + 2 * 3600)
+    # Act
+    done = desk.restore(device="b")
+    # Assert
+    assert done.exit_code == 5
+
+
+def test_two_names_that_differ_only_in_case_are_refused(desk):
+    # Arrange
+    named = ("--device", f"a={desk.public['a']}", "--device", f"A={desk.public['b']}")
+    paths = ("--relay", desk.relay, "--side", desk.side, "--messages", desk.messages)
+    # Act
+    done = desk.run("seal-file", desk.source, *paths, "--sender", desk.key["sender"], *named)
+    # Assert
+    assert (done.exit_code, desk.relay.exists()) == (2, False)

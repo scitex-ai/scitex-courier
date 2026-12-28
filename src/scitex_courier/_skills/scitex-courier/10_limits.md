@@ -20,6 +20,8 @@ tags: [scitex-courier-limits]
 - Cancelling deletes the message at the desk. Copies of the desk folder (a backup, a snapshot) still have it.
 - The desk believes a device that asks early. That all pieces have arrived is a promise of the device.
 - The web servers speak plain HTTP. Pieces and keys are encrypted and signed anyway, but others on the line see which pieces and when. Put a web server with TLS before `PieceServer` if that matters. They are small and not built against floods of visitors.
+- A refusal of the desk is not signed. Over `http://` somebody on the line can send a false one; the inbox then shows "refused" until you call it again.
+- Every device has the same key of the file. A device that can also change what a relay gives out can make pieces that open but are wrong. The file is then refused, never restored; without a notice, empty the folders and fetch everything anew from other relays.
 - The status page has no password: every user of the machine can open it. It shows device names and states, no content and no key.
 - A message without a time limit stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.

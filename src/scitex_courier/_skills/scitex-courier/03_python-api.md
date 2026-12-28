@@ -21,7 +21,7 @@ To cancel a device until it has the key:
 
 | Function | What it does |
 | :--- | :--- |
-| `Desk(folder, sender_private)` | The sender's desk; it keeps no key of a file |
+| `Desk(folder, sender_private=None)` | The sender's desk; it keeps no key of a file. Only `hold` needs the private key |
 | `Desk.hold(delivery, devices, expires=None)` | Keeps one message for each device |
 | `Desk.cancel(file_id, device)` | `True`: this device never gets the key. `False`: too late |
 | `Desk.answer(request)` | The message for the device that asks, or `Refused` |

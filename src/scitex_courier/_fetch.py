@@ -139,10 +139,12 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
     already in the folder are checked and kept, so that calling again goes on where it stopped.
 
     ``side``: fetch the pieces of the separate path instead, from addresses on that path.
-    ``limit`` is the highest speed of all relays together in bytes per second. ``wait``: give up when no
-    piece has arrived for so many seconds; with 0 every relay is asked once. ``timeout``: a relay that is
-    silent for so many seconds counts as broken for the moment. ``progress(there, all)`` is called when
-    pieces have arrived.
+    ``limit`` is the highest speed of all relays together in bytes per second. ``timeout``: a relay that is
+    silent for so many seconds counts as broken for the moment. ``wait``: give up when no whole piece has
+    arrived for so many seconds; with 0 every relay is asked once. Until every relay has been asked for
+    everything it is at least three timeouts, and with ``limit`` it is longer by the time that a piece from
+    each relay needs. On a very slow line take a longer ``wait``, or smaller pieces.
+    ``progress(there, all)`` is called when pieces have arrived.
 
     Returns how many pieces came from each relay. Raises Incomplete with the pieces that no relay had
     (missing) or that arrived only in a changed form (damaged); what has arrived stays in the folder.
@@ -194,7 +196,8 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
             # daemon: a relay that never ends its answer must not keep the program from ending
             threading.Thread(target=guarded, args=(source,), daemon=True).start()
     try:
-        _watch(shared, wait, len(names), progress)
+        slow = size * len(sources) / limit if limit else 0
+        _watch(shared, wait and wait + slow, max(wait, 3 * timeout) + slow, len(names), progress)
     finally:
         shared.over.set()
         with shared.changed:
@@ -208,18 +211,22 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
         return dict(shared.counts)
 
 
-def _watch(shared, wait, total, progress):
-    """Report the progress until every piece is there or nothing has arrived for ``wait`` seconds."""
+def _watch(shared, wait, first, total, progress):
+    """Report the progress until every piece is there or no piece has arrived for ``wait`` seconds.
+
+    ``first`` holds instead of ``wait`` until every relay was asked for everything: a relay that sends a byte
+    now and then never comes to an end.
+    """
     told = len(shared.left)
     while True:
         with shared.changed:
             now = len(shared.left)
             if now == told:
                 asked = all(shared.passes.values())
-                rest = shared.news + wait - time.monotonic()
-                if not now or shared.fault or (asked and rest <= 0):
+                rest = shared.news + (wait if asked else first) - time.monotonic()
+                if not now or shared.fault or rest <= 0:
                     return
-                shared.changed.wait(max(rest, 0) if asked else None)
+                shared.changed.wait(rest)
                 now = len(shared.left)
         if now != told and progress:
             progress(total - now, total)

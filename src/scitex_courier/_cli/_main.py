@@ -12,8 +12,8 @@ from pathlib import Path
 
 import click
 
-from .. import Incomplete, Refused, Untrusted, __version__, create_device, fetch, restore, seal, unwrap, wrap
-from .._fragments import CHUNK
+from .. import Expired, Incomplete, Refused, Untrusted, __version__, create_device, fetch, restore, seal, unwrap, wrap
+from .._fragments import CHUNK, MOST_CHUNK
 from .._keys import _private, _public
 from .._locks import KeyFile
 from ._introspection import help_recursive
@@ -27,12 +27,12 @@ _dry_run = click.option("--dry-run", is_flag=True, help="Say what would be writt
 
 @contextlib.contextmanager
 def _failures():
-    """Exit code 4 when the other side is not to be trusted, 5 when a desk refused, 1 for a fault on this side."""
+    """Exit code 5 when a desk refused or the time is over, 4 when the other side is not to be trusted, else 1."""
     try:
         yield
     except (Refused, Untrusted, OSError, ValueError) as error:
         failed = click.ClickException(str(error))
-        failed.exit_code = 4 if isinstance(error, Untrusted) else 5 if isinstance(error, Refused) else 1
+        failed.exit_code = 5 if isinstance(error, (Refused, Expired)) else 4 if isinstance(error, Untrusted) else 1
         raise failed from None
 
 
@@ -179,6 +179,8 @@ def _devices(context, option, values):
         name, _, path = value.partition("=")
         if not re.fullmatch(r"\w[\w.-]*", name) or name in devices or not Path(path).is_file():
             raise click.BadParameter(f"{value!r}: give NAME=FILE, each name once, with a public key file that exists")
+        if name.casefold() in (known.casefold() for known in devices):  # one file on a disk that ignores the case
+            raise click.BadParameter(f"{value!r}: another name differs only in upper and lower case")
         devices[name] = Path(path)
     return devices
 
@@ -193,7 +195,9 @@ def _devices(context, option, values):
     "--device", "devices", multiple=True, required=True, metavar="NAME=FILE", callback=_devices,
     help="A receiving device and its public key file. Repeat it for more devices.",
 )  # fmt: skip
-@click.option("--chunk", type=click.IntRange(min=1024), default=CHUNK, show_default=True, help="Bytes in a piece.")
+@click.option(
+    "--chunk", type=click.IntRange(1024, MOST_CHUNK), default=CHUNK, show_default=True, help="Bytes in a piece."
+)
 @click.option("--side-pieces", type=click.IntRange(min=1), default=1, show_default=True, help="Pieces for --side.")
 @click.option(
     "--valid-hours",

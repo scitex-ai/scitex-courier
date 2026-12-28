@@ -124,17 +124,18 @@ def test_a_device_that_was_not_named_gets_nothing(world, desk):
     # Arrange
     desk.hold(world.sealed, {"a": world.public["a"]})
     # Act
-    why = world.refused(courier.Refused, lambda: desk.answer(ask(world, "b")))
+    why = world.untrusted(lambda: desk.answer(ask(world, "b")))
     # Assert
-    assert "not a device" in why
+    assert "not a request" in why
 
 
 def test_nobody_can_ask_in_the_name_of_another_device(world, held):
     # Arrange
     request = ask(world, "a", key="b")
     # Act
-    why = world.untrusted(lambda: held.answer(request))
+    world.untrusted(lambda: held.answer(request))
     # Assert
+    why = held._strangers.last()[-1]["why"]
     assert ("signature" in why, held.states(world.sealed.file_id)["a"]) == (True, "waiting")
 
 
@@ -143,8 +144,9 @@ def test_an_old_request_is_refused(world, held, monkeypatch):
     request = ask(world)
     age(monkeypatch, 301)
     # Act
-    why = world.untrusted(lambda: held.answer(request))
+    world.untrusted(lambda: held.answer(request))
     # Assert
+    why = held._strangers.last()[-1]["why"]
     assert ("old" in why, held.states(world.sealed.file_id)["a"]) == (True, "waiting")
 
 
@@ -205,6 +207,43 @@ def test_strangers_cannot_push_the_real_events_out_of_the_log(world, held):
     events = [event["event"] for event in held.log.last()]
     # Assert
     assert events == ["held"]
+
+
+@pytest.mark.parametrize("change", [{"device": "zz"}, {"file": "0" * 32}, {"signature": "00"}, {}])
+def test_a_stranger_does_not_learn_which_part_was_wrong(world, held, change):
+    # Arrange
+    request = {**ask(world, "a", key="b"), **change}
+    # Act
+    why = world.untrusted(lambda: held.answer(request))
+    # Assert
+    assert why == "not a request of a device of this file"
+
+
+def test_a_desk_without_the_private_key_answers_and_cancels(world, held):
+    # Arrange
+    desk = courier.Desk(world.folder / "desk")
+    # Act
+    message = desk.answer(ask(world))
+    # Assert
+    assert (world.open(message=message).key, desk.cancel(world.sealed.file_id, "a")) == (world.sealed.key, False)
+
+
+def test_a_desk_without_the_private_key_takes_no_file(world):
+    # Arrange
+    desk = courier.Desk(world.folder / "desk")
+    # Act
+    why = world.refused(ValueError, lambda: desk.hold(world.sealed, {"a": world.public["a"]}))
+    # Assert
+    assert ("no private key" in why, desk.files()) == (True, [])
+
+
+def test_names_that_differ_only_in_case_are_refused(world, desk):
+    # Arrange
+    devices = {"a": world.public["a"], "A": world.public["b"]}
+    # Act
+    why = world.refused(ValueError, lambda: desk.hold(world.sealed, devices))
+    # Assert
+    assert "upper and lower case" in why
 
 
 # ---- a time limit ----

@@ -56,7 +56,7 @@ courier.restore(delivery, "to-relays", "separate-path", "restored.mp4")
 ```
 
 - `delivery.wanted()` names the pieces to fetch from the relays.
-- `restore` checks everything before it writes the first byte. `Incomplete` names the pieces to fetch again; `Untrusted` means that fetching again does not help.
+- `restore` checks everything before it writes the first byte. `Incomplete` names the pieces to fetch again; `Untrusted` means that fetching single pieces again does not help: empty the folders and start anew.
 - Give `seal` ordinary folders, not a mount point itself: the pieces are prepared beside them.
 - How the folders and the message travel is up to you (a sync program, a disk). If the relays run a web server, `fetch` brings the pieces.
 
@@ -114,8 +114,8 @@ How the notice, the request and the message travel is up to you, or leave it to 
 # sender: offer the file, then give out the first pieces and the key; b can be cancelled until it has asked
 scitex-courier offer-file movie.mp4 --desk desk --relay to-relays --side side --notice movie.notice \
     --sender sender.pem --device a=a.pub --device b=b.pub --valid-hours 168
-scitex-courier serve-pieces --host 0.0.0.0 --port 8000 --side side --desk desk --sender sender.pem
-scitex-courier cancel-device FILE_ID b --desk desk --sender sender.pem
+scitex-courier serve-pieces --host 0.0.0.0 --port 8000 --side side --desk desk   # needs no private key
+scitex-courier cancel-device FILE_ID b --desk desk
 
 # relay: give out the folder of pieces
 scitex-courier serve-pieces --host 0.0.0.0 --port 8000 --relay pieces
@@ -219,6 +219,8 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 - Cancelling deletes the message at the desk. Copies of the desk folder (a backup, a snapshot) still have it.
 - The desk believes a device that asks early. That all pieces have arrived is a promise of the device.
 - The web servers speak plain HTTP. Pieces and keys are encrypted and signed anyway, but others on the line see which pieces and when. Put a web server with TLS before `PieceServer` if that matters. They are small and not built against floods of visitors.
+- A refusal of the desk is not signed. Over `http://` somebody on the line can send a false one; the inbox then shows "refused" until you call it again.
+- Every device has the same key of the file. A device that can also change what a relay gives out can make pieces that open but are wrong. The file is then refused, never restored; without a notice, empty the folders and fetch everything anew from other relays.
 - The status page has no password: every user of the machine can open it. It shows device names and states, no content and no key.
 - A message without a time limit stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.

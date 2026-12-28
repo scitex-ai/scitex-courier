@@ -25,12 +25,12 @@ class Station:
         )
         assert done.exit_code == 0, done.output
         self.file_id = json.loads(done.stdout)["file_id"]
-        given = ("--relay", desk.relay, "--side", desk.side, "--desk", self.place, "--sender", desk.key["sender"])
+        given = ("--relay", desk.relay, "--side", desk.side, "--desk", self.place)
         self.address = start_program("serve-pieces", "--port", 0, *given)
         self.start_program = start_program
 
     def cancel(self, device="a", *more):
-        who = ("--desk", self.place, "--sender", self.desk.key["sender"])
+        who = ("--desk", self.place)
         return self.desk.run("cancel-device", self.file_id, device, *who, "--json", *more)
 
     def receive(self, *more):
@@ -111,7 +111,7 @@ def test_the_status_program_shows_both_sides(station):
     # Arrange
     station.receive()
     inbox = ("--inbox", station.folder / "inbox", "--device", "a", "--key", station.desk.key["a"])
-    desk = ("--desk", station.place, "--desk-key", station.desk.key["sender"])
+    desk = ("--desk", station.place)
     address = station.start_program(
         "serve-status", "--port", 0, *inbox, "--sender", station.desk.public["sender"], *desk
     )
@@ -129,7 +129,6 @@ def test_the_status_program_shows_both_sides(station):
     "arguments",
     [
         ("serve-pieces", "--port", 0),
-        ("serve-pieces", "--port", 0, "--desk", "."),
         ("serve-status", "--port", 0),
         ("serve-status", "--port", 0, "--inbox", "."),
     ],

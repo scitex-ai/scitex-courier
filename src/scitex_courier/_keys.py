@@ -13,7 +13,7 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from ._fragments import Delivery, Untrusted
+from ._fragments import MOST_CHUNK, MOST_PIECES, Delivery, Untrusted
 from ._locks import KeyFile, lock, unlock
 
 _SHA = hashes.SHA256()
@@ -132,7 +132,7 @@ def wrap(delivery, device, device_public, sender_private, *, expires=None):
     return _sign(private, "message", body)
 
 
-def unwrap(message, device, device_private, sender_public, *, max_chunk=64 * 1024 * 1024, max_pieces=1 << 20):
+def unwrap(message, device, device_private, sender_public, *, max_chunk=MOST_CHUNK, max_pieces=MOST_PIECES):
     """Check the message and return the delivery; raises Untrusted before anything of it is used.
 
     An old message stays valid for ever: remember the ``file_id`` you have accepted, or compare

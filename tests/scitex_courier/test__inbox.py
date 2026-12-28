@@ -1,11 +1,16 @@
 """The receiver from the notice to the restored file, over real web servers on this machine."""
 
+import contextlib
+import hashlib
 import json
+import socket
 import threading
+import time
 
 import pytest
 
 import scitex_courier as courier
+from scitex_courier import _fragments
 
 
 class Pair:
@@ -182,6 +187,80 @@ def test_a_message_for_another_file_is_refused(pair):
     why = world.untrusted(pair.receive)
     # Assert
     assert "does not belong" in why
+
+
+def test_a_wrong_message_does_not_block_the_right_one(pair):
+    # Arrange
+    world, give = pair.world, pair.desk.answer
+    other = courier.seal(world.source, world.folder / "relay-2", world.folder / "side-2", chunk=1024)
+    wrong = courier.wrap(other, "a", world.public["a"], world.folder / "sender")
+    pair.desk.answer = lambda request: wrong
+    world.untrusted(pair.receive)
+    kept = (world.folder / "inbox" / pair.file_id / "message").exists()
+    pair.desk.answer = give
+    # Act
+    pair.receive()
+    # Assert
+    assert (kept, pair.state()) == (False, "restored")
+
+
+def test_a_wrong_message_on_the_disk_is_replaced(pair):
+    # Arrange
+    world = pair.world
+    other = courier.seal(world.source, world.folder / "relay-2", world.folder / "side-2", chunk=1024)
+    wrong = courier.wrap(other, "a", world.public["a"], world.folder / "sender")
+    (world.folder / "inbox" / pair.file_id / "message").write_text(json.dumps(wrong))
+    # Act
+    pair.receive()
+    # Assert
+    assert pair.state() == "restored"
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_a_side_piece_forged_with_the_key_is_fetched_anew(pair, index):
+    # Arrange
+    sealed = pair.world.sealed
+    piece = pair.world.side / sealed.side[index]
+    right = piece.read_bytes()
+    piece.write_bytes(_fragments._Cipher(sealed).close(index, b"y" * sealed.chunk))
+    pair.world.untrusted(pair.receive)
+    piece.write_bytes(right)
+    # Act
+    path = pair.receive()
+    # Assert
+    assert path.read_bytes() == pair.world.source.read_bytes()
+
+
+def test_a_desk_that_sends_a_byte_now_and_then_cannot_hold_the_inbox(pair):
+    # Arrange
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip():
+        line, _ = listener.accept()
+        with contextlib.suppress(OSError):
+            line.sendall(b"HTTP/1.1 200 OK\r\nX: ")
+            while True:
+                line.sendall(b"x")
+                time.sleep(0.05)
+
+    threading.Thread(target=drip, daemon=True).start()
+    desk = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    begun = time.monotonic()
+    # Act
+    pair.world.refused(
+        OSError, lambda: pair.inbox.receive(pair.file_id, [pair.address + "/pieces"], desk, wait=0, timeout=0.5)
+    )
+    # Assert
+    assert time.monotonic() - begun < 10
+
+
+def test_the_log_does_not_tell_the_hash_of_the_file(pair):
+    # Arrange
+    pair.receive()
+    # Act
+    text = json.dumps(pair.inbox.log.last())
+    # Assert
+    assert hashlib.sha256(pair.world.source.read_bytes()).hexdigest() not in text
 
 
 def test_a_desk_that_is_gone_is_a_broken_line(pair):

@@ -19,7 +19,7 @@ from .. import (
     check_machine,
     seal,
 )
-from .._fragments import CHUNK
+from .._fragments import CHUNK, MOST_CHUNK
 from .._keys import _private
 from ._main import _FILE, _PATH, _devices, _dry_run, _failures, _json, _own, _show, _yes, cli
 
@@ -38,7 +38,9 @@ _port = click.option("--port", type=click.IntRange(0, 65535), required=True, hel
     "--device", "devices", multiple=True, required=True, metavar="NAME=FILE", callback=_devices,
     help="A receiving device and its public key file. Repeat it for more devices.",
 )  # fmt: skip
-@click.option("--chunk", type=click.IntRange(min=1024), default=CHUNK, show_default=True, help="Bytes in a piece.")
+@click.option(
+    "--chunk", type=click.IntRange(1024, MOST_CHUNK), default=CHUNK, show_default=True, help="Bytes in a piece."
+)
 @click.option("--valid-hours", type=click.FloatRange(min=0, min_open=True), help="No key is given after so many hours.")
 @_dry_run
 @_yes
@@ -82,20 +84,19 @@ def offer_file_command(source, desk, relay, side, notice, sender, devices, chunk
 @click.argument("file_id")
 @click.argument("device")
 @click.option("--desk", type=_FOLDER, required=True, help="Folder of the desk.")
-@click.option("--sender", type=_FILE, required=True, help="Private key file of the sender.")
 @_dry_run
 @_yes
 @_json
 @click.pass_context
-def cancel_device_command(context, file_id, device, desk, sender, dry_run, yes, as_json):
+def cancel_device_command(context, file_id, device, desk, dry_run, yes, as_json):
     """Cancel DEVICE for the file FILE_ID. Exit code 5: too late, it has the key already.
 
     \b
     Example:
-      scitex-courier cancel-device 0123456789abcdef0123456789abcdef a --desk desk --sender sender.pem
+      scitex-courier cancel-device 0123456789abcdef0123456789abcdef a --desk desk
     """
     with _failures():
-        place = Desk(desk, _own(sender))
+        place = Desk(desk)
         if dry_run:
             return _show({"dry_run": True, "device": device, "state": place.states(file_id).get(device)}, as_json)
         cancelled = place.cancel(file_id, device)
@@ -203,22 +204,21 @@ def _run(server, facts, as_json):
 @click.option("--host", default="127.0.0.1", show_default=True, help="Address to listen on; 0.0.0.0 for all.")
 @click.option("--relay", type=_FOLDER, help="Folder of the pieces, given out under /pieces.")
 @click.option("--side", type=_FOLDER, help="Folder of the pieces of the separate path, given out under /side.")
-@click.option("--desk", type=_FOLDER, help="Folder of the desk, which answers under /key. Needs --sender.")
-@click.option("--sender", type=_FILE, help="Private key file of the sender.")
+@click.option("--desk", type=_FOLDER, help="Folder of the desk, which answers under /key.")
 @_json
-def serve_pieces_command(port, host, relay, side, desk, sender, as_json):
+def serve_pieces_command(port, host, relay, side, desk, as_json):
     """Give the pieces, and the key from the desk, to other machines over plain HTTP.
 
-    A relay gives only --relay. The sender gives --side and --desk too.
+    A relay gives only --relay. The sender gives --side and --desk too; its private key is not needed here.
 
     \b
     Example:
       scitex-courier serve-pieces --host 0.0.0.0 --port 8000 --relay pieces
     """
-    if not (relay or side or desk) or bool(desk) != bool(sender):
-        raise click.UsageError("give --relay, --side or --desk, and --sender together with --desk")
+    if not (relay or side or desk):
+        raise click.UsageError("give --relay, --side or --desk")
     with _failures():
-        server = PieceServer(host, port, relay=relay, side=side, desk=desk and Desk(desk, _own(sender)))
+        server = PieceServer(host, port, relay=relay, side=side, desk=desk and Desk(desk))
         _run(server, {}, as_json)
 
 
@@ -228,10 +228,9 @@ def serve_pieces_command(port, host, relay, side, desk, sender, as_json):
 @click.option("--device", help="Name of this device.")
 @click.option("--key", type=_FILE, help="Private key file of this device.")
 @click.option("--sender", type=_FILE, help="Public key file of the sender of the inbox.")
-@click.option("--desk", type=_FOLDER, help="Folder of the desk. Needs --desk-key.")
-@click.option("--desk-key", type=_FILE, help="Private key file of the sender of the desk.")
+@click.option("--desk", type=_FOLDER, help="Folder of the desk.")
 @_json
-def serve_status_command(port, inbox, device, key, sender, desk, desk_key, as_json):
+def serve_status_command(port, inbox, device, key, sender, desk, as_json):
     """Show the state of all deliveries on a web page, for this machine only.
 
     /status and /log give the same as JSON. The page changes nothing.
@@ -240,8 +239,8 @@ def serve_status_command(port, inbox, device, key, sender, desk, desk_key, as_js
     Example:
       scitex-courier serve-status --port 8080 --inbox inbox --device a --key a.pem --sender sender.pub
     """
-    if not (inbox or desk) or bool(desk) != bool(desk_key) or bool(inbox) != bool(device and key and sender):
-        raise click.UsageError("give --inbox with --device, --key and --sender, or --desk with --desk-key, or both")
+    if not (inbox or desk) or bool(inbox) != bool(device and key and sender):
+        raise click.UsageError("give --inbox with --device, --key and --sender, or --desk, or both")
     with _failures():
         box = inbox and Inbox(inbox, device, _own(key), sender.read_bytes())
-        _run(StatusServer(port, inbox=box, desk=desk and Desk(desk, _own(desk_key))), {}, as_json)
+        _run(StatusServer(port, inbox=box, desk=desk and Desk(desk)), {}, as_json)

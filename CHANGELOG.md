@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - `containers/Dockerfile`: a container without a shell and without GPL parts beside scitex-courier itself; the build
   lists the licences and checks them.
 - `check-machine` (`check_machine`): tries whole deliveries with planted faults on the machine it runs on.
+- `seal` refuses pieces over 64 MiB and files of more than 1,048,576 pieces: no receiver takes them by default.
 - `announce` and `read_notice`: a signed list of the pieces, so that a device fetches and checks them before it has
   the key.
 

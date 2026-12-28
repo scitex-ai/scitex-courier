@@ -331,3 +331,22 @@ def test_a_folder_is_synced_after_the_last_rename_into_it(world, tmp_path, name)
     last = max(i for i, event in enumerate(seen) if event == ["renamed into", str(root / name)])
     # Assert
     assert seen[last + 1 : last + 3] == [["opened", str(root / name)], ["synced", ""]]
+
+
+def test_pieces_that_no_receiver_takes_are_not_made(world):
+    # Arrange
+    chunk = _fragments.MOST_CHUNK + 1
+    # Act
+    why = world.refused(ValueError, lambda: courier.seal(world.source, world.relay, world.side, chunk=chunk))
+    # Assert
+    assert "no receiver" in why
+
+
+def test_more_pieces_than_a_receiver_takes_are_not_made(world):
+    # Arrange
+    with open(world.source, "wb") as f:
+        f.truncate(1024 * _fragments.MOST_PIECES)  # takes no room on the disk
+    # Act
+    why = world.refused(ValueError, lambda: courier.seal(world.source, world.relay, world.side, chunk=1024))
+    # Assert
+    assert "make them larger" in why

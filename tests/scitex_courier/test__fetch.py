@@ -48,6 +48,30 @@ def split(world, start, parts=2):
     return relays
 
 
+# ---- a relay that never ends ----
+def drip(visit, data):
+    visit.send_response(200)
+    visit.send_header("Content-Length", str(PIECE))
+    visit.end_headers()
+    try:
+        for _ in range(PIECE):
+            visit.wfile.write(b"x")
+            time.sleep(0.05)
+    except OSError:
+        visit.close_connection = True
+    return False
+
+
+@pytest.mark.parametrize("wait", [0, 0.5])
+def test_a_relay_that_sends_a_byte_now_and_then_cannot_hold_the_fetch(world, start, goal, wait):
+    # Arrange
+    relay, begun = start(world.relay, drip), time.monotonic()
+    # Act
+    world.incomplete(lambda: fetch(world, [relay], goal, wait=wait, timeout=0.5))
+    # Assert
+    assert time.monotonic() - begun < 10
+
+
 # ---- the pieces arrive ----
 def test_the_file_comes_back_from_one_relay(world, start, goal):
     # Arrange

@@ -15,8 +15,8 @@ tags: [scitex-courier-cli-reference]
 | `fetch-pieces MESSAGE --device --key --sender --source URL --relay [--limit --wait]` | Brings the pieces from the relays |
 | `restore-file MESSAGE --device --key --sender --relay --side --target` | Checks the pieces and writes the file |
 | `offer-file SOURCE --desk --relay --side --notice --sender --device NAME=FILE` | Makes the pieces and keeps the messages at the desk |
-| `cancel-device FILE_ID DEVICE --desk --sender` | The device never gets the key, if it has not asked yet |
-| `serve-pieces --port [--host --relay --side --desk --sender]` | Gives the pieces and the key to other machines |
+| `cancel-device FILE_ID DEVICE --desk` | The device never gets the key, if it has not asked yet |
+| `serve-pieces --port [--host --relay --side --desk]` | Gives the pieces and the key to other machines |
 | `receive-file NOTICE --inbox --device --key --sender --source URL --desk URL` | Pieces first, key last, then the file |
 | `serve-status --port [--inbox … --desk …]` | A page with the state of all deliveries, for this machine |
 | `check-machine [--size MIB --folder DIR]` | Tries deliveries with planted faults on this machine |
@@ -32,4 +32,4 @@ All commands take `--json`; those that write take `--dry-run`. None ever asks a 
 | 2 | Wrong use of the command |
 | 3 | Pieces are missing or damaged; their names are on stdout |
 | 4 | Not to be trusted |
-| 5 | Refused by the desk, or too late to cancel |
+| 5 | Refused by the desk, over the time limit, or too late to cancel |
