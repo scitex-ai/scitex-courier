@@ -289,7 +289,7 @@ def list_pieces_command(message, device, key, sender, as_json):
     type=click.FloatRange(min=0),
     default=60,
     show_default=True,
-    help="Give up when no whole piece has arrived for so many seconds. Take more on a very slow line.",
+    help="Give up when no whole piece has arrived for so many seconds. Take more on a line below 16 KiB per second.",
 )
 @click.option(
     "--timeout",
@@ -328,7 +328,7 @@ def fetch_pieces_command(
         try:
             counts = fetch(delivery, sources, relay, limit=limit, wait=wait, timeout=timeout, progress=seen)
         except Incomplete as error:
-            click.echo(f"Error: {error}: no relay had them", err=True)
+            click.echo(f"Error: {error}: no relay brought them whole and in time", err=True)
             _show({"missing": error.missing, "damaged": error.damaged}, as_json)
             context.exit(3)
         _show({**facts, "pieces": delivery.relayed, "from": counts}, as_json)

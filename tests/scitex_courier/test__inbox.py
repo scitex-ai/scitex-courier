@@ -231,6 +231,51 @@ def test_a_side_piece_forged_with_the_key_is_fetched_anew(pair, index):
     assert path.read_bytes() == pair.world.source.read_bytes()
 
 
+def test_a_relay_piece_forged_with_the_key_is_fetched_anew(pair, monkeypatch):
+    # Arrange
+    sealed, real, forged = pair.world.sealed, courier._inbox.restore, []
+
+    def forge(delivery, relay, *more):
+        if not forged:
+            index = len(sealed.side)
+            forged.append(relay / _fragments._Cipher(sealed).name(index))
+            forged[0].write_bytes(_fragments._Cipher(sealed).close(index, b"y" * sealed.chunk))
+        return real(delivery, relay, *more)
+
+    monkeypatch.setattr(courier._inbox, "restore", forge)
+    # Act
+    path = pair.receive()
+    # Assert
+    assert path.read_bytes() == pair.world.source.read_bytes()
+
+
+def test_an_expired_message_of_another_file_is_not_a_refusal_of_this_one(pair, monkeypatch):
+    # Arrange
+    world = pair.world
+    other = courier.seal(world.source, world.folder / "relay-2", world.folder / "side-2", chunk=1024)
+    soon = int(time.time()) + 2
+    old = courier.wrap(other, "a", world.public["a"], world.folder / "sender", expires=soon)
+    pair.desk.answer = lambda request: old
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 10)
+    # Act
+    why = world.untrusted(pair.receive)
+    # Assert
+    assert ("does not belong" in why, pair.state()) == (True, "complete")
+
+
+def test_a_desk_that_does_not_know_the_file_is_no_refusal(pair):
+    # Arrange
+    def unknown(request):
+        raise courier.Untrusted("not a request of a device of this file")
+
+    pair.desk.answer = unknown
+    # Act
+    why = pair.world.refused(ConnectionError, pair.receive)
+    # Assert
+    assert ("does not know this file" in why, pair.state()) == (True, "complete")
+
+
 def test_a_desk_that_sends_a_byte_now_and_then_cannot_hold_the_inbox(pair):
     # Arrange
     listener = socket.create_server(("127.0.0.1", 0))

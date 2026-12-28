@@ -120,6 +120,35 @@ def test_a_crash_while_cancelling_leaves_the_device_cancelled(world, held, monke
     assert (why, held.cancel(world.sealed.file_id, "a")) == ("cancelled", True)
 
 
+@pytest.mark.parametrize("name", [None, 1, ["a"], "", "../a"])
+def test_a_request_without_a_proper_name_is_only_not_a_request(world, held, name):
+    # Arrange
+    request = {**ask(world), "device": name}
+    # Act
+    why = world.untrusted(lambda: held.answer(request))
+    # Assert
+    assert why == world.untrusted(lambda: held.answer({**request, "file": "0" * 32}))
+
+
+def test_a_name_that_is_not_there_costs_a_signature_check_too(world, held, monkeypatch):
+    # Arrange
+    real, checked = courier._desk._check, []
+    monkeypatch.setattr(courier._desk, "_check", lambda *a: checked.append(a) or real(*a))
+    # Act
+    world.untrusted(lambda: held.answer(ask(world, "c", key="a")))
+    # Assert
+    assert len(checked) == 1
+
+
+def test_a_message_that_no_inbox_would_take_is_not_held(world, desk, monkeypatch):
+    # Arrange
+    monkeypatch.setattr(courier._desk, "_MOST", 100)
+    # Act
+    why = world.refused(ValueError, lambda: desk.hold(world.sealed, {"a": world.public["a"]}))
+    # Assert
+    assert ("too long for an inbox" in why, desk.files()) == (True, [])
+
+
 def test_a_device_that_was_not_named_gets_nothing(world, desk):
     # Arrange
     desk.hold(world.sealed, {"a": world.public["a"]})

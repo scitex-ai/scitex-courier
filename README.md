@@ -191,7 +191,7 @@ scitex-courier fetch-pieces messages/a.json --device a --key a.pem --sender send
 scitex-courier restore-file messages/a.json --device a --key a.pem --sender sender.pub --relay from-relays --side side --target restored.mp4
 ```
 
-Exit code 3: pieces are missing or damaged, and their names are printed. Exit code 4: not to be trusted. Exit code 5: refused, or too late to cancel. [Reference](https://scitex-courier.readthedocs.io/en/latest/cli_reference.html)
+Exit code 3: pieces are missing or damaged, and their names are printed. Exit code 4: not to be trusted. Exit code 5: refused, over the time limit, or too late to cancel. [Reference](https://scitex-courier.readthedocs.io/en/latest/cli_reference.html)
 
 </details>
 

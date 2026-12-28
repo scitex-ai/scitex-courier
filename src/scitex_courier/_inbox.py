@@ -60,7 +60,11 @@ class Inbox:
             fetch(delivery, [_under(desk, "side")], place / "side", side=True, **options)
             try:
                 facts = restore(delivery, place / "relay", place / "side", target)
-            except Incomplete:  # a piece was lost or damaged on this disk after it had arrived
+            except Expired:
+                raise
+            except (Incomplete, Untrusted):
+                # a piece was lost or damaged on this disk, or somebody with the key put a wrong one there:
+                # the notice says which pieces the sender signed, and only the others are fetched again
                 fetch(known, relays, place / "relay", **options)
                 facts = restore(delivery, place / "relay", place / "side", target)
         except Expired as error:
@@ -113,8 +117,10 @@ class Inbox:
         return read_notice(json.loads((self._place(file_id) / "notice").read_bytes()), self._sender)
 
     def _open(self, message, known):
+        if type(message) is dict and message.get("file") != known.file_id:  # first: its time limit is not ours
+            raise Untrusted("the message does not belong to the notice")
         delivery = unwrap(message, self._device, self._private, self._sender)
-        if delivery.file_id != known.file_id or set(delivery.wanted()) != known.pieces.keys():
+        if set(delivery.wanted()) != known.pieces.keys():
             raise Untrusted("the message does not belong to the notice")
         return delivery
 

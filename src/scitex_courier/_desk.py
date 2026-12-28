@@ -151,8 +151,14 @@ class Desk:
             file_id, device = request["file"], request["device"]
         except (KeyError, TypeError):
             raise Untrusted("not a request") from None
-        _, entry = self._facts(file_id, device)
+        if not _matches(_NAME, device):
+            raise Untrusted("not a name of a device")
+        devices = self._facts(file_id)[0]["devices"]
+        # a name that is not there takes as long as one that is: its signature is checked with another key
+        entry = devices.get(device) or next(iter(devices.values()))
         body = _check(_public(entry["key"].encode()), "request", request, {"file", "device", "at"})
+        if device not in devices:
+            raise Untrusted("not a device of this file")
         if type(body["at"]) is not int or abs(time.time() - body["at"]) > skew:
             raise Untrusted("the request is old, or a clock is wrong")
         return file_id, device

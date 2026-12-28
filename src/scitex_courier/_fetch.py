@@ -18,6 +18,8 @@ from ._fragments import STAGING, TAG, Incomplete, _read
 
 _BLOCK = 16 * 1024
 _REST = 30  # seconds: the longest rest before a relay that had nothing new is asked again
+_SLOWEST = 16 * 1024  # bytes per second: what arrives at least this fast is not given up in the middle of a piece
+_DAY = 86400.0  # seconds: no single wait is longer, or a clock of the system could overflow
 
 
 class _Pace:
@@ -34,7 +36,7 @@ class _Pace:
                 self._free = max(self._free, time.monotonic() - 0.05) + count / self._limit
                 rest = self._free - time.monotonic()
             if rest > 0:
-                over.wait(rest)
+                over.wait(min(rest, _DAY))
 
 
 class _Relay:
@@ -84,7 +86,7 @@ class _Relay:
 class _Round:
     """What all workers share. Everything here is read and changed under ``self.changed``."""
 
-    def __init__(self, left, sources, timeout):
+    def __init__(self, left, sources, timeout, size):
         self.left = left  # name -> check, for the pieces that are still to come
         self.order = sorted(left)  # the order of the names says nothing about the order in the file
         self.changed = threading.Condition()
@@ -95,7 +97,16 @@ class _Round:
         self.counts = dict.fromkeys(sources, 0)
         self.damaged = set()
         self.news = time.monotonic()
+        # bytes that may put off the end before the next whole piece: a relay that sends only rubbish runs out of it
+        self.most_credit = self.credit = 3 * size * len(sources)
         self.fault = None  # a fault on this side, such as a full disk
+
+    def arrived(self, count):
+        """Bytes of a piece that is not whole yet: a slow line is no reason to give up, a dripping one is."""
+        with self.changed:
+            count = min(count, self.credit)
+            self.credit -= count
+            self.news = min(time.monotonic(), self.news + count / _SLOWEST)
 
     def one_pass(self):
         """The pieces that one worker asks its relay for, each once.
@@ -124,7 +135,7 @@ class _Round:
                 rest = {name: self.flying[name] + self.timeout - now if name in self.flying else 0 for name in later}
                 name = min(rest, key=rest.get)
                 if rest[name] > 0:
-                    self.changed.wait(rest[name])
+                    self.changed.wait(min(rest[name], _DAY))
                     continue
                 self.flying[name] = now
                 later.remove(name)
@@ -143,7 +154,9 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
     silent for so many seconds counts as broken for the moment. ``wait``: give up when no whole piece has
     arrived for so many seconds; with 0 every relay is asked once. Until every relay has been asked for
     everything it is at least three timeouts, and with ``limit`` it is longer by the time that a piece from
-    each relay needs. On a very slow line take a longer ``wait``, or smaller pieces.
+    each relay needs. While a piece arrives with 16 KiB per second or more, the time does not run, but for
+    no more than the bytes of three pieces from each relay without a good one. On a slower line take a longer
+    ``wait``, or smaller pieces.
     ``progress(there, all)`` is called when pieces have arrived.
 
     Returns how many pieces came from each relay. Raises Incomplete with the pieces that no relay had
@@ -152,7 +165,7 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
     sources = list(dict.fromkeys(sources))
     if not sources:
         raise ValueError("no relay to ask")
-    if (limit is not None and limit <= 0) or wait < 0 or timeout <= 0:
+    if (limit is not None and limit <= 0) or not wait >= 0 or not timeout > 0:
         raise ValueError("limit and timeout must be above 0, and wait not below 0")
     relays = {source: _Relay(source, timeout) for source in sources}
     delivery._in_time()
@@ -168,7 +181,7 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
 
     names = list(checks)
     left = {name: check for name, check in checks.items() if not there(name)}
-    shared, pace = _Round(left, sources, timeout), _Pace(limit)
+    shared, pace = _Round(left, sources, timeout, size), _Pace(limit)
 
     def work(source):
         rest = 1
@@ -212,7 +225,7 @@ def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=
 
 
 def _watch(shared, wait, first, total, progress):
-    """Report the progress until every piece is there or no piece has arrived for ``wait`` seconds.
+    """Report the progress until every piece is there or nothing has arrived for ``wait`` seconds.
 
     ``first`` holds instead of ``wait`` until every relay was asked for everything: a relay that sends a byte
     now and then never comes to an end.
@@ -226,7 +239,7 @@ def _watch(shared, wait, first, total, progress):
                 rest = shared.news + (wait if asked else first) - time.monotonic()
                 if not now or shared.fault or rest <= 0:
                     return
-                shared.changed.wait(rest)
+                shared.changed.wait(min(rest, _DAY))
                 now = len(shared.left)
         if now != told and progress:
             progress(total - now, total)
@@ -246,6 +259,7 @@ def _one_pass(shared, line, source, pace, size, folder):
                 if not block:
                     break
                 pace.take(len(block), shared.over)
+                shared.arrived(len(block))
                 data += block
             return bytes(data)
 
@@ -261,7 +275,7 @@ def _one_pass(shared, line, source, pace, size, folder):
             shared.flying.pop(name, None)
             if good and shared.left.pop(name, None) is not None:
                 shared.counts[source] += 1
-                shared.news, new = time.monotonic(), True
+                shared.news, shared.credit, new = time.monotonic(), shared.most_credit, True
             elif data is not None and not good:
                 shared.damaged.add(name)
             shared.changed.notify_all()

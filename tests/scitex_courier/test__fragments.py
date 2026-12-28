@@ -350,3 +350,20 @@ def test_more_pieces_than_a_receiver_takes_are_not_made(world):
     why = world.refused(ValueError, lambda: courier.seal(world.source, world.relay, world.side, chunk=1024))
     # Assert
     assert "make them larger" in why
+
+
+def test_a_pipe_does_not_get_around_the_limit_of_pieces(world, monkeypatch):
+    # Arrange
+    monkeypatch.setattr(_fragments, "MOST_PIECES", 5)
+    pipe = world.folder / "pipe"
+    os.mkfifo(pipe)
+    handle = os.open(pipe, os.O_RDWR)
+    os.write(handle, b"x" * 10 * 1024)
+    holder = subprocess.Popen(["sleep", "1"], stdin=handle)  # without the limit the pipe ends after a second
+    os.close(handle)
+    # Act
+    why = world.refused(ValueError, lambda: courier.seal(pipe, world.folder / "r", world.folder / "s", chunk=1024))
+    holder.kill()
+    holder.wait()
+    # Assert
+    assert ("make them larger" in why, list((world.folder / "r").iterdir())) == (True, [])

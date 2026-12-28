@@ -137,8 +137,9 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1):
         folder.mkdir(parents=True, exist_ok=True)
         if folder.stat().st_dev != folder.parent.stat().st_dev:  # pieces are prepared beside it, then renamed
             raise ValueError(f"{folder} is a mount point: give a subfolder of it")
+    many = f"more than {MOST_PIECES} pieces, which no receiver would take: make them larger"
     if source.stat().st_size > chunk * (MOST_PIECES - 1):  # one piece is the configuration
-        raise ValueError(f"more than {MOST_PIECES} pieces, which no receiver would take: make them larger")
+        raise ValueError(many)
     draft = Delivery(os.urandom(16).hex(), AESGCM.generate_key(256), chunk, 0, (), "")
     cipher, digest, size, count = _Cipher(draft), hashlib.sha256(), 0, 0
     staged, placed = {}, []
@@ -148,6 +149,8 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1):
         with source.open("rb") as f:
             while block := f.read(chunk):
                 count += 1
+                if count >= MOST_PIECES:  # a pipe has no size before, and a file can grow
+                    raise ValueError(many)
                 size += len(block)
                 digest.update(block)
                 folder = side if count <= side_pieces else relay
