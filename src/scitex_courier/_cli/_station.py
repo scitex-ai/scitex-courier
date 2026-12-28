@@ -20,7 +20,7 @@ from .. import (
 )
 from .._fragments import CHUNK
 from .._keys import _private
-from ._main import _FILE, _PATH, _devices, _dry_run, _failures, _json, _show, _yes, cli
+from ._main import _FILE, _PATH, _devices, _dry_run, _failures, _json, _own, _show, _yes, cli
 
 _FOLDER = click.Path(exists=True, file_okay=False, path_type=Path)
 _port = click.option("--port", type=click.IntRange(0, 65535), required=True, help="Port; 0 takes a free one.")
@@ -55,6 +55,7 @@ def offer_file_command(source, desk, relay, side, notice, sender, devices, chunk
     with _failures():
         if notice.exists() or not notice.parent.is_dir():
             raise click.UsageError("--notice needs a new file in a folder that exists")
+        sender = _own(sender)
         _private(sender)
         facts = {"desk": str(desk), "relay": str(relay), "side": str(side), "notice": str(notice)}
         if dry_run:
@@ -91,7 +92,7 @@ def cancel_device_command(context, file_id, device, desk, sender, dry_run, yes, 
       scitex-courier cancel-device 0123456789abcdef0123456789abcdef a --desk desk --sender sender.pem
     """
     with _failures():
-        place = Desk(desk, sender)
+        place = Desk(desk, _own(sender))
         if dry_run:
             return _show({"dry_run": True, "device": device, "state": place.states(file_id).get(device)}, as_json)
         cancelled = place.cancel(file_id, device)
@@ -143,7 +144,7 @@ def receive_file_command(
     with _failures():
         if dry_run:
             return _show({"dry_run": True, "inbox": str(inbox), "desk": desk}, as_json)
-        place = Inbox(inbox, device, key, sender.read_bytes())
+        place = Inbox(inbox, device, _own(key), sender.read_bytes())
         file_id = place.take(json.loads(notice.read_bytes()))
         try:
             path = place.receive(file_id, sources, desk, limit=limit, wait=wait)
@@ -186,7 +187,7 @@ def serve_pieces_command(port, host, relay, side, desk, sender, as_json):
     if not (relay or side or desk) or bool(desk) != bool(sender):
         raise click.UsageError("give --relay, --side or --desk, and --sender together with --desk")
     with _failures():
-        server = PieceServer(host, port, relay=relay, side=side, desk=desk and Desk(desk, sender))
+        server = PieceServer(host, port, relay=relay, side=side, desk=desk and Desk(desk, _own(sender)))
         _run(server, {}, as_json)
 
 
@@ -211,5 +212,5 @@ def serve_status_command(port, inbox, device, key, sender, desk, desk_key, as_js
     if not (inbox or desk) or bool(desk) != bool(desk_key) or bool(inbox) != bool(device and key and sender):
         raise click.UsageError("give --inbox with --device, --key and --sender, or --desk with --desk-key, or both")
     with _failures():
-        box = inbox and Inbox(inbox, device, key, sender.read_bytes())
-        _run(StatusServer(port, inbox=box, desk=desk and Desk(desk, desk_key)), {}, as_json)
+        box = inbox and Inbox(inbox, device, _own(key), sender.read_bytes())
+        _run(StatusServer(port, inbox=box, desk=desk and Desk(desk, _own(desk_key))), {}, as_json)

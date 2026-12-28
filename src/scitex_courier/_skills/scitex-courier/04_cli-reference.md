@@ -9,7 +9,7 @@ tags: [scitex-courier-cli-reference]
 
 | Command | What it does |
 | :--- | :--- |
-| `create-device PRIVATE [--public FILE]` | Makes a key pair |
+| `create-device PRIVATE [--public FILE] [--lock machine\|tpm]` | Makes a key pair |
 | `seal-file SOURCE --relay --side --messages --sender --device NAME=FILE [--valid-hours]` | Makes the pieces and one message for each device |
 | `list-pieces MESSAGE --device --key --sender` | Names the pieces to fetch from the relays |
 | `fetch-pieces MESSAGE --device --key --sender --source URL --relay [--limit --wait]` | Brings the pieces from the relays |
@@ -19,6 +19,8 @@ tags: [scitex-courier-cli-reference]
 | `serve-pieces --port [--host --relay --side --desk --sender]` | Gives the pieces and the key to other machines |
 | `receive-file NOTICE --inbox --device --key --sender --source URL --desk URL` | Pieces first, key last, then the file |
 | `serve-status --port [--inbox … --desk …]` | A page with the state of all deliveries, for this machine |
+
+`scitex-courier --passphrase-file FILE COMMAND …` gives the passphrase of your private key.
 
 All commands take `--json`; those that write take `--dry-run`. None ever asks a question.
 

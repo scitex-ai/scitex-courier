@@ -9,7 +9,8 @@ tags: [scitex-courier-python-api]
 
 | Function | What it does |
 | :--- | :--- |
-| `create_device(path)` | Makes a key pair, writes the private key to `path`, returns the public key |
+| `create_device(path, passphrase=None, locks=())` | Makes a key pair, writes the private key to `path`, returns the public key. Locks: `"machine"`, `"tpm"` |
+| `KeyFile(path, passphrase)` | Stands for a private key file with a passphrase, wherever a path is taken |
 | `seal(source, relay, side)` | Writes the pieces into two folders, returns a `Delivery` that holds the key |
 | `wrap(delivery, device, device_public, sender_private)` | Returns the message for one device, ready for JSON |
 | `unwrap(message, device, device_private, sender_public)` | Checks the message, returns the `Delivery` |

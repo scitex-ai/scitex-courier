@@ -60,6 +60,22 @@ courier.restore(delivery, "to-relays", "separate-path", "restored.mp4")
 - Give `seal` ordinary folders, not a mount point itself: the pieces are prepared beside them.
 - How the folders and the message travel is up to you (a sync program, a disk). If the relays run a web server, `fetch` brings the pieces.
 
+### Make a copied disk useless
+
+```bash
+scitex-courier --passphrase-file secret.txt create-device a.pem --public a.pub --lock machine
+```
+
+| Lock | The key opens only | Needs |
+| :--- | :--- | :--- |
+| `--passphrase-file` | with the passphrase | the same option before every later command |
+| `--lock machine` | on the machine with this hardware number | an Arm board such as a Raspberry Pi, or root on a PC |
+| `--lock tpm` | with the TPM of this machine | a TPM and the programs of `tpm2-tools` |
+
+<p align="center"><sub><b>Table 1.</b> Locks can be combined; then all of them are needed. Without a lock, a copy of the key file is as good as the file.</sub></p>
+
+In Python: `create_device("a.pem", passphrase="…", locks=["machine"])`, then `KeyFile("a.pem", "…")` in place of the path.
+
 ### Fetch the pieces from several relays
 
 ```python
@@ -174,7 +190,9 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 ## What it does not do
 
 - It is encryption, not secret sharing: whoever has the key reads every relay piece. Holding back the first pieces hides only those.
-- The private key of a device lies unencrypted in its file (mode 0600). Whoever steals it can open every message for that device, also old ones.
+- Without a lock the private key of a device lies unencrypted in its file (mode 0600). Whoever copies it can open every message for that device, also old ones.
+- A lock protects a copy of the disk, not a running machine that somebody else controls: there the program itself can open the key. The lock `machine` is weaker than `tpm`: a hardware number is no secret, and whoever knows it can imitate the machine.
+- A locked key is gone when its machine, its TPM or its passphrase is gone. There is no second way in: make a new device.
 - A disk you hand over can still show in which order the pieces were made (creation times). Copy the pieces to it, sorted by name.
 - It does not hide how large the file is, or that something is being sent.
 - `fetch` hides the content from a relay, not the visit: a relay sees who asks, when, and which pieces belong together. Over `http://` everybody on the line sees that too.
@@ -195,7 +213,7 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 | :--- | :--- |
 | `SCITEX_DIR` | The SciTeX folder, by default `~/.scitex`. Only `dev skills install` uses it, to find where the pages go. |
 
-<p align="center"><sub><b>Table 1.</b> The library itself reads no environment variable.</sub></p>
+<p align="center"><sub><b>Table 2.</b> The library itself reads no environment variable.</sub></p>
 
 ## SciTeX Ecosystem
 

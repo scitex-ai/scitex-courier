@@ -10,6 +10,7 @@ from ._fetch import fetch
 from ._fragments import Delivery, Expired, Incomplete, Untrusted, restore, seal
 from ._inbox import Inbox
 from ._keys import create_device, unwrap, wrap
+from ._locks import KeyFile
 from ._serve import PieceServer, StatusServer
 
 try:
@@ -22,6 +23,7 @@ __all__ = [
     "Desk",
     "Expired",
     "Inbox",
+    "KeyFile",
     "Incomplete",
     "Notice",
     "PieceServer",

@@ -15,6 +15,7 @@ import click
 from .. import Incomplete, Refused, Untrusted, __version__, create_device, fetch, restore, seal, unwrap, wrap
 from .._fragments import CHUNK
 from .._keys import _private, _public
+from .._locks import KeyFile
 from ._introspection import help_recursive
 
 _FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
@@ -49,7 +50,7 @@ def _received(message, device, key, sender):
         body = json.loads(message.read_bytes())
     except (ValueError, RecursionError):
         raise Untrusted("the message is not JSON") from None
-    return unwrap(body, device, key, sender.read_bytes())
+    return unwrap(body, device, _own(key), sender.read_bytes())
 
 
 def _receiver(command):
@@ -62,6 +63,19 @@ def _receiver(command):
     ):
         command = option(command)
     return command
+
+
+def _passphrase(path):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or not lines[0]:
+        raise click.UsageError(f"the first line of {path} is empty")
+    return lines[0]
+
+
+def _own(path):
+    """Our private key file, with the passphrase if one was given."""
+    passphrase = click.get_current_context().find_root().obj
+    return path if passphrase is None else KeyFile(path, passphrase)
 
 
 @click.group(
@@ -97,8 +111,14 @@ def _receiver(command):
     help="Show the help of every command.",
 )  # fmt: skip
 @click.option("--json", "as_json", is_flag=True, help="Without a command: list the commands as JSON.")
+@click.option(
+    "--passphrase-file",
+    type=_FILE,
+    help="File whose first line is the passphrase of your private key. Give it before the command.",
+)
 @click.pass_context
-def cli(context, as_json):
+def cli(context, as_json, passphrase_file):  # fmt: skip
+    context.obj = _passphrase(passphrase_file) if passphrase_file else None
     if context.invoked_subcommand is None:
         if as_json:
             commands = {name: command.get_short_help_str(200) for name, command in cli.commands.items()}
@@ -110,17 +130,26 @@ def cli(context, as_json):
 @cli.command("create-device")
 @click.argument("private", type=_PATH)
 @click.option("--public", type=_PATH, help="File for the public key. Without it the key is printed.")
+@click.option(
+    "--lock",
+    "locks",
+    multiple=True,
+    type=click.Choice(["machine", "tpm"]),
+    help="Bind the key to this machine's hardware number or TPM. Repeat it for both.",
+)
 @_dry_run
 @_yes
 @_json
-def create_device_command(private, public, dry_run, yes, as_json):
+def create_device_command(private, public, locks, dry_run, yes, as_json):  # fmt: skip
     """Make a key pair for one device. The private key stays in the file PRIVATE.
 
-    An existing file is never replaced. The private key is not encrypted; the file is readable by you only.
+    An existing file is never replaced. Without --lock and --passphrase-file the private key is not encrypted:
+    a copy of the file is then as good as the file. With them, all of them are needed to use the key.
 
     \b
     Example:
       scitex-courier create-device a.pem --public a.pub
+      scitex-courier --passphrase-file secret.txt create-device a.pem --public a.pub --lock machine
     """
     with _failures():
         if public and (public.resolve() == private.resolve() or not public.parent.is_dir()):
@@ -131,7 +160,8 @@ def create_device_command(private, public, dry_run, yes, as_json):
         facts = {"private_key_file": str(private), "public_key_file": public and str(public)}
         if dry_run:
             return _show({"dry_run": True, **facts}, as_json)
-        pem = create_device(private)
+        passphrase = click.get_current_context().find_root().obj
+        pem = create_device(private, passphrase=passphrase, locks=locks)
         if public:
             with public.open("xb") as f:
                 f.write(pem)
@@ -190,6 +220,7 @@ def seal_file_command(
         for target in targets.values():
             if target.exists():
                 raise click.UsageError(f"{target} exists")
+        sender = _own(sender)
         _private(sender)  # a bad key has to show before the pieces are made, not after
         public = {name: path.read_bytes() for name, path in devices.items()}
         for pem in public.values():

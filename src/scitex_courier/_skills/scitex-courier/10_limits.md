@@ -8,7 +8,9 @@ tags: [scitex-courier-limits]
 # Limits
 
 - It is encryption, not secret sharing: whoever has the key reads every relay piece. Holding back the first pieces hides only those.
-- The private key of a device lies unencrypted in its file (mode 0600). Whoever steals it can open every message for that device, also old ones.
+- Without a lock the private key of a device lies unencrypted in its file (mode 0600). Whoever copies it can open every message for that device, also old ones.
+- A lock protects a copy of the disk, not a running machine that somebody else controls: there the program itself can open the key. The lock `machine` is weaker than `tpm`: a hardware number is no secret, and whoever knows it can imitate the machine.
+- A locked key is gone when its machine, its TPM or its passphrase is gone. There is no second way in: make a new device.
 - A disk you hand over can still show in which order the pieces were made (creation times). Copy the pieces to it, sorted by name.
 - It does not hide how large the file is, or that something is being sent.
 - `fetch` hides the content from a relay, not the visit: a relay sees who asks, when, and which pieces belong together. Over `http://` everybody on the line sees that too.

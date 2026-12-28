@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from ._fragments import Delivery, Untrusted
+from ._locks import KeyFile, lock, unlock
 
 _SHA = hashes.SHA256()
 _PSS = padding.PSS(padding.MGF1(_SHA), 32)
@@ -59,12 +60,20 @@ def _check(public, purpose, statement, fields, optional=frozenset()):
     return body
 
 
-def create_device(path):
-    """A new key pair: the private key in ``path`` (readable by the owner only), the public key returned as PEM."""
+def create_device(path, *, passphrase=None, locks=()):
+    """A new key pair: the private key in ``path`` (readable by the owner only), the public key returned as PEM.
+
+    Without a lock, a copy of the file is as good as the file. ``locks``: ``"machine"`` (the hardware number of
+    this machine) and ``"tpm"`` (its TPM; needs tpm2-tools). With ``passphrase`` or several locks, all of them
+    are needed. If the machine, the TPM or the passphrase is lost, so is the key: make a new device then.
+    To use a key with a passphrase, give ``KeyFile(path, passphrase)`` in place of the path.
+    """
     private = rsa.generate_private_key(public_exponent=65537, key_size=_BITS)
     data = private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
+    if locks or passphrase is not None:
+        data = lock(data, locks, passphrase)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
         f.write(data)
     return _pem(private.public_key())
@@ -72,8 +81,11 @@ def create_device(path):
 
 def _private(path):
     """Our own key. A broken file is a fault on our side: ValueError, never Untrusted."""
+    path, passphrase = (path.path, path.passphrase) if isinstance(path, KeyFile) else (path, None)
     data = Path(path).read_bytes()
     try:
+        if data.startswith(b"{"):
+            data = unlock(data, passphrase)
         key = serialization.load_pem_private_key(data, None)
     except (TypeError, ValueError, UnsupportedAlgorithm) as error:
         raise ValueError(f"cannot read the private key in {path}: {error}") from None

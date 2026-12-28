@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - `offer-file`, `cancel-device`, `serve-pieces` and `receive-file` (`PieceServer`, `Inbox`): both sides over HTTP. The
   receiver fetches all pieces, then asks for the key, then restores, and goes on after a break.
 - `serve-status` (`StatusServer`): a page with the state of all deliveries, the same as JSON, and the log.
+- A private key can be locked with a passphrase, the hardware number of the machine and a TPM (`create-device --lock`,
+  `--passphrase-file`, `KeyFile`), so that a copy of the disk is of no use. Key files without a lock stay as they were.
 - `announce` and `read_notice`: a signed list of the pieces, so that a device fetches and checks them before it has
   the key.
 
