@@ -90,7 +90,31 @@ request = courier.request_key(known.file_id, "a", "a.pem")
 message = desk.answer(request)  # Refused if a was cancelled or the time is over
 ```
 
-How the notice, the request and the message travel is up to you.
+How the notice, the request and the message travel is up to you, or leave it to the two sides below.
+
+### Let both sides do it, and watch
+
+```bash
+# sender: offer the file, then give out the first pieces and the key; b can be cancelled until it has asked
+scitex-courier offer-file movie.mp4 --desk desk --relay to-relays --side side --notice movie.notice \
+    --sender sender.pem --device a=a.pub --device b=b.pub --valid-hours 168
+scitex-courier serve-pieces --host 0.0.0.0 --port 8000 --side side --desk desk --sender sender.pem
+scitex-courier cancel-device FILE_ID b --desk desk --sender sender.pem
+
+# relay: give out the folder of pieces
+scitex-courier serve-pieces --host 0.0.0.0 --port 8000 --relay pieces
+
+# receiver a: pieces first, key last, then the file; after a break run it again
+scitex-courier receive-file movie.notice --inbox inbox --device a --key a.pem --sender sender.pub \
+    --source http://relay-1:8000/pieces --source http://relay-2:8000/pieces --desk http://sender:8000
+
+# either side: a page with the state of all deliveries, on this machine only
+scitex-courier serve-status --port 8080 --inbox inbox --device a --key a.pem --sender sender.pub
+```
+
+- `http://127.0.0.1:8080/` shows it, `/status` and `/log` give the same as JSON.
+- The desk and the inbox each write `log.jsonl` in their folder: who got a key, who was refused, what arrived.
+- In Python: `Desk`, `Inbox`, `PieceServer` and `StatusServer`.
 
 ## Installation
 
@@ -117,7 +141,7 @@ flowchart LR
 
 <br>
 
-`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, and `Desk` with `announce`, `read_notice` and `request_key`, as above. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
+`create_device`, `seal`, `wrap`, `unwrap`, `fetch`, `restore`, `Desk` with `announce`, `read_notice` and `request_key`, `Inbox`, `PieceServer` and `StatusServer`, as above. [Reference](https://scitex-courier.readthedocs.io/en/latest/api/scitex_courier.html)
 
 </details>
 
@@ -134,7 +158,7 @@ scitex-courier fetch-pieces messages/a.json --device a --key a.pem --sender send
 scitex-courier restore-file messages/a.json --device a --key a.pem --sender sender.pub --relay from-relays --side side --target restored.mp4
 ```
 
-Exit code 3: pieces are missing or damaged, and their names are printed. Exit code 4: not to be trusted. [Reference](https://scitex-courier.readthedocs.io/en/latest/cli_reference.html)
+Exit code 3: pieces are missing or damaged, and their names are printed. Exit code 4: not to be trusted. Exit code 5: refused, or too late to cancel. [Reference](https://scitex-courier.readthedocs.io/en/latest/cli_reference.html)
 
 </details>
 
@@ -159,6 +183,8 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 - A time limit (`expires`) is a rule that the program of the device keeps, by the clock of the device. It is not a lock: whoever has the message and another program, or sets the clock back, can still open it.
 - Cancelling deletes the message at the desk. Copies of the desk folder (a backup, a snapshot) still have it.
 - The desk believes a device that asks early. That all pieces have arrived is a promise of the device.
+- The web servers speak plain HTTP. Pieces and keys are encrypted and signed anyway, but others on the line see which pieces and when. Put a web server with TLS before `PieceServer` if that matters. They are small and not built against floods of visitors.
+- The status page has no password: every user of the machine can open it. It shows device names and states, no content and no key.
 - A message without a time limit stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.
 - `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or a power loss, a file or folder `.scitex-courier-…` can stay beside your folders; during `restore` it can hold readable text. Delete it.

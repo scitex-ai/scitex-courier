@@ -17,6 +17,8 @@ tags: [scitex-courier-limits]
 - A time limit (`expires`) is a rule that the program of the device keeps, by the clock of the device. It is not a lock: whoever has the message and another program, or sets the clock back, can still open it.
 - Cancelling deletes the message at the desk. Copies of the desk folder (a backup, a snapshot) still have it.
 - The desk believes a device that asks early. That all pieces have arrived is a promise of the device.
+- The web servers speak plain HTTP. Pieces and keys are encrypted and signed anyway, but others on the line see which pieces and when. Put a web server with TLS before `PieceServer` if that matters. They are small and not built against floods of visitors.
+- The status page has no password: every user of the machine can open it. It shows device names and states, no content and no key.
 - A message without a time limit stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.
 - `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or a power loss, a file or folder `.scitex-courier-…` can stay beside your folders; during `restore` it can hold readable text. Delete it.

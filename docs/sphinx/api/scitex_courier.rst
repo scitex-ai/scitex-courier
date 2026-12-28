@@ -2,4 +2,4 @@ Python API
 ==========
 
 .. automodule:: scitex_courier
-   :members: create_device, seal, wrap, unwrap, fetch, restore, Delivery, Desk, Notice, announce, read_notice, request_key, Incomplete, Untrusted, Expired, Refused
+   :members: create_device, seal, wrap, unwrap, fetch, restore, Delivery, Desk, Inbox, PieceServer, StatusServer, Notice, announce, read_notice, request_key, Incomplete, Untrusted, Expired, Refused

@@ -29,6 +29,14 @@ To cancel a device until it has the key:
 | `read_notice(notice, sender_public)` | Checks that list; give the result to `fetch` |
 | `request_key(file_id, device, device_private)` | The signed request of a device |
 
+Both sides over HTTP:
+
+| Class | What it does |
+| :--- | :--- |
+| `PieceServer(host, port, relay=, side=, desk=)` | Gives pieces by name, and the key from the desk; `serve_forever()` |
+| `Inbox(folder, device, device_private, sender_public)` | `take(notice)`, then `receive(file_id, relays, desk)` returns the path of the file; `status(file_id)` |
+| `StatusServer(port, inbox=, desk=)` | A page, `/status` and `/log`, for this machine only |
+
 - `Delivery.wanted()` names the pieces to fetch from the relays.
 - `Incomplete` has `.missing` and `.damaged`: fetch those pieces again.
 - `Expired` is an `Untrusted`: the time that the sender set (`wrap(..., expires=...)`) is over.

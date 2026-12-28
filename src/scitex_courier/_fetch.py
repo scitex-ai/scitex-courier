@@ -47,15 +47,15 @@ class _Relay:
         if parts.username or parts.password or parts.query or parts.fragment:
             raise ValueError("an address of a relay has no user, password, query or fragment")
         kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        self._line = kind(parts.hostname, parts.port, timeout=timeout)
-        self._folder = parts.path.rstrip("/")
+        self.line = kind(parts.hostname, parts.port, timeout=timeout)
+        self.folder = parts.path.rstrip("/")
 
     def close(self):
-        self._line.close()
+        self.line.close()
 
     def get(self, name, size, read):
         """The piece, or None if this relay does not have it in the right size. OSError: the line is broken."""
-        used = self._line.sock is not None
+        used = self.line.sock is not None
         try:
             answer = self._ask(name)
         except (OSError, http.client.HTTPException):
@@ -74,8 +74,8 @@ class _Relay:
 
     def _ask(self, name):
         try:
-            self._line.request("GET", f"{self._folder}/{name}")
-            return self._line.getresponse()
+            self.line.request("GET", f"{self.folder}/{name}")
+            return self.line.getresponse()
         except BaseException:
             self.close()
             raise
@@ -131,13 +131,14 @@ class _Round:
             yield name
 
 
-def fetch(delivery, sources, relay, *, limit=None, wait=60, timeout=20, progress=None):
+def fetch(delivery, sources, relay, *, side=False, limit=None, wait=60, timeout=20, progress=None):
     """Bring the pieces of ``delivery`` from the relays into the folder ``relay``; then call ``restore``.
 
     ``delivery`` can also be a Notice: then the pieces are fetched and checked before the device has the key.
     ``sources`` are the addresses of the relays; all of them are asked at the same time. Pieces that are
     already in the folder are checked and kept, so that calling again goes on where it stopped.
 
+    ``side``: fetch the pieces of the separate path instead, from addresses on that path.
     ``limit`` is the highest speed of all relays together in bytes per second. ``wait``: give up when no
     piece has arrived for so many seconds; with 0 every relay is asked once. ``timeout``: a relay that is
     silent for so many seconds counts as broken for the moment. ``progress(there, all)`` is called when
@@ -153,7 +154,7 @@ def fetch(delivery, sources, relay, *, limit=None, wait=60, timeout=20, progress
         raise ValueError("limit and timeout must be above 0, and wait not below 0")
     relays = {source: _Relay(source, timeout) for source in sources}
     delivery._in_time()
-    relay, size, checks = Path(relay), delivery.chunk + TAG, delivery._checks()
+    relay, size, checks = Path(relay), delivery.chunk + TAG, delivery._checks(side)
     relay.mkdir(parents=True, exist_ok=True)
 
     def there(name):

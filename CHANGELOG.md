@@ -13,6 +13,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 - `wrap(..., expires=...)` and `seal-file --valid-hours`: after that time the devices refuse the message (`Expired`).
   Messages without a time limit are the same as in 0.1.0; 0.1.0 refuses a message that has one.
 - `Desk` keeps the messages back until a device asks. Until then the sender can cancel it.
+- `offer-file`, `cancel-device`, `serve-pieces` and `receive-file` (`PieceServer`, `Inbox`): both sides over HTTP. The
+  receiver fetches all pieces, then asks for the key, then restores, and goes on after a break.
+- `serve-status` (`StatusServer`): a page with the state of all deliveries, the same as JSON, and the log.
 - `announce` and `read_notice`: a signed list of the pieces, so that a device fetches and checks them before it has
   the key.
 

@@ -63,8 +63,8 @@ class Delivery:
         first = len(self.side)
         return [_Cipher(self).name(i) for i in range(first, first + self.relayed)]
 
-    def _checks(self):
-        """For each piece to fetch: does this data open with the key?"""
+    def _checks(self, side=False):
+        """For each piece of the relays, or of the separate path: does this data open with the key?"""
         cipher = _Cipher(self)
 
         def check(index):
@@ -78,7 +78,8 @@ class Delivery:
             return opens
 
         first = len(self.side)
-        return {cipher.name(i): check(i) for i in range(first, first + self.relayed)}
+        numbers = range(first) if side else range(first, first + self.relayed)
+        return {cipher.name(i): check(i) for i in numbers}
 
     def _in_time(self):
         if self.expires is not None and time.time() >= self.expires:

@@ -12,10 +12,10 @@ from pathlib import Path
 
 import click
 
-from .. import Incomplete, Untrusted, __version__, create_device, fetch, restore, seal, unwrap, wrap
+from .. import Incomplete, Refused, Untrusted, __version__, create_device, fetch, restore, seal, unwrap, wrap
 from .._fragments import CHUNK
 from .._keys import _private, _public
-from ._introspection import add_introspection, help_recursive
+from ._introspection import help_recursive
 
 _FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
 _PATH = click.Path(path_type=Path)
@@ -26,12 +26,12 @@ _dry_run = click.option("--dry-run", is_flag=True, help="Say what would be writt
 
 @contextlib.contextmanager
 def _failures():
-    """Exit code 4 when the other side is not to be trusted, 1 for a fault on this side."""
+    """Exit code 4 when the other side is not to be trusted, 5 when a desk refused, 1 for a fault on this side."""
     try:
         yield
-    except (Untrusted, OSError, ValueError) as error:
+    except (Refused, Untrusted, OSError, ValueError) as error:
         failed = click.ClickException(str(error))
-        failed.exit_code = 4 if isinstance(error, Untrusted) else 1
+        failed.exit_code = 4 if isinstance(error, Untrusted) else 5 if isinstance(error, Refused) else 1
         raise failed from None
 
 
@@ -88,6 +88,7 @@ def _receiver(command):
       2  wrong use of the command
       3  pieces are missing or damaged: fetch them again
       4  not to be trusted: fetching again does not help
+      5  refused: cancelled, expired, or too late to cancel
     """,
 )
 @click.version_option(__version__, "-V", "--version", message="scitex-courier/%(version)s")
@@ -331,6 +332,3 @@ def restore_file_command(context, message, device, key, sender, relay, side, tar
             _show({"missing": error.missing, "damaged": error.damaged}, as_json)
             context.exit(3)
         _show({**facts, **{name: config[name] for name in ("name", "size", "sha256")}}, as_json)
-
-
-add_introspection(cli)

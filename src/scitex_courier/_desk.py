@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ._fragments import Untrusted, _sync
 from ._keys import _check, _fingerprint, _private, _public, _sign, wrap
+from ._log import Log
 
 _NAME = re.compile(r"\w[\w.-]{0,99}")
 _ID, _HASH = re.compile("[0-9a-f]{32}"), re.compile("[0-9a-f]{64}")
@@ -39,8 +40,10 @@ class Notice:
         """Names of the pieces to fetch from the relays."""
         return sorted(self.pieces)
 
-    def _checks(self):
+    def _checks(self, side=False):
         """For each piece to fetch: is this data what the sender signed?"""
+        if side:
+            raise ValueError("a notice says nothing about the separate path")
 
         def check(digest):
             return lambda data: hashlib.sha256(data).hexdigest() == digest
@@ -90,6 +93,7 @@ class Desk:
     def __init__(self, folder, sender_private):
         self._folder, self._sender = Path(folder), sender_private
         self._folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.log = Log(self._folder / "log.jsonl")
 
     def hold(self, delivery, devices, *, expires=None):
         """Keep one message for each device (``devices``: name -> public key).
@@ -107,6 +111,7 @@ class Desk:
                 _write(place / f"{name}.message", message)
             _write(place / "states", {"expires": expires, "devices": states})
             _sync(self._folder)
+            self.log.write("held", file=delivery.file_id, devices=sorted(devices), expires=expires)
 
     def answer(self, request, *, skew=300):
         """The message for the device that asks.
@@ -118,6 +123,16 @@ class Desk:
             file_id, device = request["file"], request["device"]
         except (KeyError, TypeError):
             raise Untrusted("not a request") from None
+        try:
+            message = self._answer(request, file_id, device, skew)
+        except (Refused, Untrusted) as error:
+            about = {"file": file_id, "device": device} if _matches(_ID, file_id) and _matches(_NAME, device) else {}
+            self.log.write("key_refused", why=str(error)[:300], **about)
+            raise
+        self.log.write("key_given", file=file_id, device=device)
+        return message
+
+    def _answer(self, request, file_id, device, skew):
         with self._locked():
             facts, entry = self._facts(file_id, device)
             body = _check(_public(entry["key"].encode()), "request", request, {"file", "device", "at"})
@@ -138,6 +153,7 @@ class Desk:
         with self._locked():
             facts, entry = self._facts(file_id, device)
             if entry["state"] == "released":
+                self.log.write("cancel_too_late", file=file_id, device=device)
                 return False
             place = self._folder / file_id
             if entry["state"] != "cancelled":
@@ -145,6 +161,7 @@ class Desk:
                 _write(place / "states", facts)
             (place / f"{device}.message").unlink(missing_ok=True)  # again after a crash between the two steps
             _sync(place)
+            self.log.write("cancelled", file=file_id, device=device)
             return True
 
     def states(self, file_id):

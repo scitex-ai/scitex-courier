@@ -8,7 +8,9 @@ from importlib.metadata import version as _version
 from ._desk import Desk, Notice, Refused, announce, read_notice, request_key
 from ._fetch import fetch
 from ._fragments import Delivery, Expired, Incomplete, Untrusted, restore, seal
+from ._inbox import Inbox
 from ._keys import create_device, unwrap, wrap
+from ._serve import PieceServer, StatusServer
 
 try:
     __version__ = _version("scitex-courier")
@@ -19,9 +21,12 @@ __all__ = [
     "Delivery",
     "Desk",
     "Expired",
+    "Inbox",
     "Incomplete",
     "Notice",
+    "PieceServer",
     "Refused",
+    "StatusServer",
     "Untrusted",
     "__version__",
     "announce",
