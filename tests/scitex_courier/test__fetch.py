@@ -401,7 +401,7 @@ def test_what_counts_as_there_is_on_the_disk_when_time_runs_out(make_world, star
 def test_the_next_piece_is_found_quickly_among_very_many():
     # Arrange
     many = 200_000
-    shared = _fetch._Round({str(i): i for i in range(many)}, ["relay"], 1)
+    shared = _fetch._Round({str(i): i for i in range(many)}, ["relay"], 1, PIECE)
     begun = time.monotonic()
     # Act
     for name in shared.one_pass():
