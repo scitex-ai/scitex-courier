@@ -72,6 +72,16 @@ def test_a_relay_that_sends_a_byte_now_and_then_cannot_hold_the_fetch(world, sta
     assert time.monotonic() - begun < 10
 
 
+def test_a_low_limit_of_our_own_is_no_reason_to_give_up(make_world, start, goal):
+    # Arrange
+    world = make_world(3 * CHUNK)
+    relay = start(world.relay)
+    # Act
+    fetch(world, [relay], goal, limit=PIECE, wait=0.1, timeout=0.2)  # a piece takes a second
+    # Assert
+    assert restored(world, goal)
+
+
 # ---- the pieces arrive ----
 def test_the_file_comes_back_from_one_relay(world, start, goal):
     # Arrange

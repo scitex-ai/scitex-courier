@@ -127,7 +127,7 @@ def cancel_device_command(context, file_id, device, desk, dry_run, yes, as_json)
     type=click.FloatRange(min=0),
     default=60,
     show_default=True,
-    help="Give up when no piece has arrived for so many seconds.",
+    help="Give up when no whole piece has arrived for so many seconds. Take more on a very slow line.",
 )
 @_dry_run
 @_yes

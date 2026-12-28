@@ -289,7 +289,7 @@ def list_pieces_command(message, device, key, sender, as_json):
     type=click.FloatRange(min=0),
     default=60,
     show_default=True,
-    help="Give up when no piece has arrived for so many seconds.",
+    help="Give up when no whole piece has arrived for so many seconds. Take more on a very slow line.",
 )
 @click.option(
     "--timeout",
