@@ -91,6 +91,8 @@ courier.fetch(delivery, ["http://relay-1:8000/pieces", "http://relay-2:8000/piec
 ### Cancel a device until it has the key
 
 ```python
+import time
+
 # sender: the desk keeps one message for each device, and no key of the file
 desk = courier.Desk("desk", "sender.pem")
 desk.hold(delivery, {"a": public_a, "b": public_b}, expires=int(time.time()) + 7 * 86400)
