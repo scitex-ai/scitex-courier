@@ -37,8 +37,8 @@ class KeyFile:
     passphrase: str = field(repr=False)
 
 
-def _machine():
-    for path in _NUMBERS:
+def _machine(numbers):
+    for path in numbers:
         try:
             number = Path(path).read_bytes().strip(b"\0\n ")
         except OSError:
@@ -101,14 +101,14 @@ def _stretched(passphrase, salt, rounds):
     return PBKDF2HMAC(hashes.SHA256(), 32, salt, rounds).derive(passphrase.encode())
 
 
-def lock(private, locks, passphrase):
-    """``private`` (bytes) as the content of a locked key file."""
+def lock(private, locks, passphrase, numbers=_NUMBERS):
+    """``private`` (bytes) as the content of a locked key file. ``numbers``: where a machine shows its number."""
     wanted = set(locks) | ({"passphrase"} if passphrase is not None else set())
     if not wanted <= set(LOCKS) or ("passphrase" in wanted and not passphrase):
         raise ValueError(f"the locks are {', '.join(LOCKS)}; the passphrase must not be empty")
     salt, parts, head = os.urandom(32), [], {"mark": _MARK, "locks": sorted(wanted)}
     if "machine" in wanted:
-        parts.append(_machine())
+        parts.append(_machine(numbers))
     if "passphrase" in wanted:
         head["rounds"] = _ROUNDS
         parts.append(_stretched(passphrase, salt, _ROUNDS))
@@ -122,7 +122,7 @@ def lock(private, locks, passphrase):
     return json.dumps(head, indent=2).encode() + b"\n"
 
 
-def unlock(content, passphrase):
+def unlock(content, passphrase, numbers=_NUMBERS):
     """The private key (bytes) in a locked key file. Raises ValueError and says which lock is the problem."""
     head = json.loads(content)
     if type(head) is not dict or head.get("mark") != _MARK:
@@ -131,7 +131,7 @@ def unlock(content, passphrase):
         sealed, salt, parts = bytes.fromhex(head.pop("key")), bytes.fromhex(head["salt"]), []
         locks, facts = head["locks"], json.dumps(head, sort_keys=True).encode()
         if "machine" in locks:
-            parts.append(_machine())
+            parts.append(_machine(numbers))
         if "passphrase" in locks:
             if passphrase is None:
                 raise ValueError("it needs its passphrase")

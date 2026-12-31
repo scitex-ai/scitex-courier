@@ -25,6 +25,7 @@ Still a prototype.
 - `containers/Dockerfile`: a container without a shell and without GPL parts beside scitex-courier itself; the build
   lists the licences and checks them.
 - `check-machine` (`check_machine`): tries whole deliveries with planted faults on the machine it runs on.
+- `seal(..., max_pieces=...)`: a lower or higher limit for the number of pieces.
 - `announce` and `read_notice`: a signed list of the pieces, so that a device fetches and checks them before it has
   the key.
 

@@ -82,39 +82,41 @@ def test_a_low_limit_of_our_own_is_no_reason_to_give_up(make_world, start, goal)
     assert restored(world, goal)
 
 
-def test_a_slow_but_steady_relay_is_not_given_up(make_world, start, goal, monkeypatch):
+def test_a_slow_but_steady_relay_is_not_given_up(make_world, start, goal):
     # Arrange
-    monkeypatch.setattr(_fetch, "_SLOWEST", 500)
-    world = make_world(3 * CHUNK)
+    world, chunk = make_world(3 * 128 * 1024), 128 * 1024
+    folders = world.folder / "large-relay", world.folder / "large-side"
+    sealed = courier.seal(world.source, *folders, chunk=chunk)
 
-    def slow(visit, data):  # a piece takes 0.8 s: longer than all the patience below
+    def slow(visit, data):  # 100 KiB in a second, so that a piece takes longer than all the patience below
         visit.send_response(200)
-        visit.send_header("Content-Length", str(PIECE))
+        visit.send_header("Content-Length", str(len(data)))
         visit.end_headers()
-        for i in range(0, PIECE, 104):
-            visit.wfile.write(data[i : i + 104])
+        for i in range(0, len(data), 8192):
+            visit.wfile.write(data[i : i + 8192])
             time.sleep(0.08)
         return False
 
     # Act
-    fetch(world, [start(world.relay, slow)], goal, wait=0.4, timeout=0.15)
+    delivery = world.open(message=world.wrap("a", sealed))
+    counts = courier.fetch(delivery, [start(folders[0], slow).url], goal, wait=0.4, timeout=0.15)
     # Assert
-    assert restored(world, goal)
+    assert list(counts.values()) == [sealed.relayed]
 
 
-def test_a_relay_that_sends_only_rubbish_runs_out_of_patience(world, start, goal, monkeypatch):
+def test_a_relay_that_sends_only_rubbish_runs_out_of_patience(make_world, start, goal):
     # Arrange
-    monkeypatch.setattr(_fetch, "_SLOWEST", 5000)
+    world = make_world(150 * CHUNK)
 
-    def rubbish(visit, data):
-        time.sleep(0.1)
+    def rubbish(visit, data):  # faster than what counts as slow, for four seconds
+        time.sleep(0.03)
         return b"x" * PIECE
 
-    relay, begun = start(world.relay, rubbish), time.monotonic()
+    relay = start(world.relay, rubbish)
     # Act
     world.incomplete(lambda: fetch(world, [relay], goal, wait=0.3, timeout=0.1))
     # Assert
-    assert (time.monotonic() - begun < 3, len(relay.asked) < 30) == (True, True)
+    assert len(relay.asked) < 75
 
 
 def test_a_low_limit_counts_for_all_relays_together(make_world, start, goal):

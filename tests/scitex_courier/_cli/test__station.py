@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 import scitex_courier as courier
-from scitex_courier._cli import _station
 
 
 class Station:
@@ -169,13 +168,25 @@ def test_a_notice_is_never_replaced(station):
     assert (done.exit_code, station.notice.read_bytes() == before) == (2, True)
 
 
-@pytest.mark.parametrize(("passed", "word", "code"), [(True, "PASS", 0), (False, "FAIL", 1)])
-def test_the_trials_of_the_machine_give_the_exit_code(desk, monkeypatch, passed, word, code):
+def check_machine(environment):
+    command = [sys.executable, "-m", "scitex_courier", "check-machine", "--size", "8"]
+    done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=300)
+    return done.returncode, "FAIL" in done.stdout
+
+
+def test_a_machine_that_passes_the_trials_gives_exit_code_0():
     # Arrange
-    facts = {"machine": "m", "system": "s", "python": "3", "file_mib": 8, "peak_memory_mib": 1, "passed": passed}
-    facts["trials"] = [{"trial": "t", "passed": passed, "result": "r"}]
-    monkeypatch.setattr(_station, "check_machine", lambda folder, size: facts)
+    environment = {**os.environ, "PYTHONPATH": str(Path(courier.__file__).parents[1])}
     # Act
-    done = desk.run("check-machine")
+    told = check_machine(environment)
     # Assert
-    assert (done.exit_code, done.stdout.split()[0]) == (code, word)
+    assert told == (0, False)
+
+
+def test_a_failed_trial_gives_exit_code_1(broken_package):
+    # Arrange
+    environment = broken_package("_desk.py", 'entry["state"] = "cancelled"', "pass")
+    # Act
+    told = check_machine(environment)
+    # Assert
+    assert told == (1, True)

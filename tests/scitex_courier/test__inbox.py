@@ -30,6 +30,17 @@ class Pair:
         options = {"wait": 0, "timeout": 5, **options}
         return self.inbox.receive(self.file_id, relays or [self.address + "/pieces"], self.address, **options)
 
+    def before_the_key(self, fault):
+        """Do ``fault`` once, with the folder of the relay pieces, when they are all here and the key is asked for."""
+        give, faults = self.desk.answer, [fault]
+
+        def answer(request):
+            if faults:
+                faults.pop()(self.world.folder / "inbox" / self.file_id / "relay")
+            return give(request)
+
+        self.desk.answer = answer
+
     def state(self):
         return self.inbox.status(self.file_id)["state"]
 
@@ -122,7 +133,7 @@ def test_a_cancelled_device_has_the_pieces_but_no_file(pair):
     )
 
 
-def test_a_refusal_is_forgotten_when_the_desk_gives_the_key_after_all(pair, monkeypatch):
+def test_a_refusal_is_forgotten_when_the_desk_gives_the_key_after_all(pair):
     # Arrange
     give = pair.desk.answer
 
@@ -139,17 +150,13 @@ def test_a_refusal_is_forgotten_when_the_desk_gives_the_key_after_all(pair, monk
     assert (before, pair.state()) == ("refused", "restored")
 
 
-def test_a_piece_that_rots_after_it_arrived_is_fetched_again(pair, monkeypatch):
+def test_a_piece_that_rots_after_it_arrived_is_fetched_again(pair):
     # Arrange
-    real, spoiled = courier._inbox.restore, []
+    def rot(relay):
+        piece = sorted(relay.iterdir())[3]
+        piece.write_bytes(b"x" * piece.stat().st_size)
 
-    def rot(delivery, relay, *more):
-        if not spoiled:
-            spoiled.append(sorted(relay.iterdir())[3])
-            spoiled[0].write_bytes(b"x" * spoiled[0].stat().st_size)
-        return real(delivery, relay, *more)
-
-    monkeypatch.setattr(courier._inbox, "restore", rot)
+    pair.before_the_key(rot)
     # Act
     path = pair.receive()
     # Assert
@@ -231,33 +238,29 @@ def test_a_side_piece_forged_with_the_key_is_fetched_anew(pair, index):
     assert path.read_bytes() == pair.world.source.read_bytes()
 
 
-def test_a_relay_piece_forged_with_the_key_is_fetched_anew(pair, monkeypatch):
+def test_a_relay_piece_forged_with_the_key_is_fetched_anew(pair):
     # Arrange
-    sealed, real, forged = pair.world.sealed, courier._inbox.restore, []
+    sealed = pair.world.sealed
 
-    def forge(delivery, relay, *more):
-        if not forged:
-            index = len(sealed.side)
-            forged.append(relay / _fragments._Cipher(sealed).name(index))
-            forged[0].write_bytes(_fragments._Cipher(sealed).close(index, b"y" * sealed.chunk))
-        return real(delivery, relay, *more)
+    def forge(relay):
+        cipher, index = _fragments._Cipher(sealed), len(sealed.side)
+        (relay / cipher.name(index)).write_bytes(cipher.close(index, b"y" * sealed.chunk))
 
-    monkeypatch.setattr(courier._inbox, "restore", forge)
+    pair.before_the_key(forge)
     # Act
     path = pair.receive()
     # Assert
     assert path.read_bytes() == pair.world.source.read_bytes()
 
 
-def test_an_expired_message_of_another_file_is_not_a_refusal_of_this_one(pair, monkeypatch):
+def test_an_expired_message_of_another_file_is_not_a_refusal_of_this_one(pair, wait_until):
     # Arrange
     world = pair.world
     other = courier.seal(world.source, world.folder / "relay-2", world.folder / "side-2", chunk=1024)
     soon = int(time.time()) + 2
     old = courier.wrap(other, "a", world.public["a"], world.folder / "sender", expires=soon)
     pair.desk.answer = lambda request: old
-    now = time.time()
-    monkeypatch.setattr(time, "time", lambda: now + 10)
+    wait_until(soon)
     # Act
     why = world.untrusted(pair.receive)
     # Assert

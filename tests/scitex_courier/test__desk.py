@@ -1,12 +1,15 @@
 """The sender's desk: who gets the key, until when a device can be cancelled, and what a notice gives away."""
 
+import dataclasses
 import json
+import math
 import multiprocessing
 import time
 
 import pytest
 
 import scitex_courier as courier
+from scitex_courier import _keys
 
 
 @pytest.fixture
@@ -25,10 +28,9 @@ def ask(world, device="a", key=None):
     return courier.request_key(world.sealed.file_id, device, world.folder / (key or device))
 
 
-def age(monkeypatch, seconds):
-    """Let the clock go on."""
-    now = time.time()
-    monkeypatch.setattr(time, "time", lambda: now + seconds)
+def soon():
+    """A time limit that is over after one or two seconds."""
+    return math.ceil(time.time()) + 1
 
 
 # ---- the key is given out ----
@@ -105,15 +107,13 @@ def test_after_the_key_has_left_it_is_too_late(world, held):
     assert (cancelled, held.states(world.sealed.file_id)["a"]) == (False, "released")
 
 
-def test_a_crash_while_cancelling_leaves_the_device_cancelled(world, held, monkeypatch):
-    # Arrange
-    def crash(*_, **__):
-        raise KeyboardInterrupt
-
-    with monkeypatch.context() as patch:
-        patch.setattr("pathlib.Path.unlink", crash)
-        with pytest.raises(KeyboardInterrupt):
-            held.cancel(world.sealed.file_id, "a")
+def test_a_fault_while_cancelling_leaves_the_device_cancelled(world, held):
+    # Arrange: the message cannot be deleted, because a folder stands in its place
+    message = world.folder / "desk" / world.sealed.file_id / "a.message"
+    message.unlink()
+    message.mkdir()
+    world.refused(OSError, lambda: held.cancel(world.sealed.file_id, "a"))
+    message.rmdir()
     # Act
     why = world.refused(courier.Refused, lambda: held.answer(ask(world)))
     # Assert
@@ -130,21 +130,20 @@ def test_a_request_without_a_proper_name_is_only_not_a_request(world, held, name
     assert why == world.untrusted(lambda: held.answer({**request, "file": "0" * 32}))
 
 
-def test_a_name_that_is_not_there_costs_a_signature_check_too(world, held, monkeypatch):
+def test_a_name_that_is_not_there_costs_a_signature_check_too(world, held):
     # Arrange
-    real, checked = courier._desk._check, []
-    monkeypatch.setattr(courier._desk, "_check", lambda *a: checked.append(a) or real(*a))
+    request = ask(world, "c", key="b")
     # Act
-    world.untrusted(lambda: held.answer(ask(world, "c", key="a")))
-    # Assert
-    assert len(checked) == 1
+    world.untrusted(lambda: held.answer(request))
+    # Assert: the wrong signature was noticed before the wrong name
+    assert "signature" in held._strangers.last()[-1]["why"]
 
 
-def test_a_message_that_no_inbox_would_take_is_not_held(world, desk, monkeypatch):
+def test_a_message_that_no_inbox_would_take_is_not_held(world, desk):
     # Arrange
-    monkeypatch.setattr(courier._desk, "_MOST", 100)
+    many = dataclasses.replace(world.sealed, side=tuple(f"{i:064x}" for i in range(130_000)))
     # Act
-    why = world.refused(ValueError, lambda: desk.hold(world.sealed, {"a": world.public["a"]}))
+    why = world.refused(ValueError, lambda: desk.hold(many, {"a": world.public["a"]}))
     # Assert
     assert ("too long for an inbox" in why, desk.files()) == (True, [])
 
@@ -168,10 +167,10 @@ def test_nobody_can_ask_in_the_name_of_another_device(world, held):
     assert ("signature" in why, held.states(world.sealed.file_id)["a"]) == (True, "waiting")
 
 
-def test_an_old_request_is_refused(world, held, monkeypatch):
+def test_an_old_request_is_refused(world, held):
     # Arrange
-    request = ask(world)
-    age(monkeypatch, 301)
+    body = {"file": world.sealed.file_id, "device": "a", "at": int(time.time()) - 302}
+    request = _keys._sign(_keys._private(world.folder / "a"), "request", body)
     # Act
     world.untrusted(lambda: held.answer(request))
     # Assert
@@ -276,20 +275,22 @@ def test_names_that_differ_only_in_case_are_refused(world, desk):
 
 
 # ---- a time limit ----
-def test_an_expired_key_is_not_given_out(world, desk, monkeypatch):
+def test_an_expired_key_is_not_given_out(world, desk, wait_until):
     # Arrange
-    desk.hold(world.sealed, {"a": world.public["a"]}, expires=int(time.time()) + 100)
-    age(monkeypatch, 100)
+    end = soon()
+    desk.hold(world.sealed, {"a": world.public["a"]}, expires=end)
+    wait_until(end)
     # Act
     why = world.refused(courier.Refused, lambda: desk.answer(ask(world)))
     # Assert
     assert (why, desk.states(world.sealed.file_id)) == ("expired", {"a": "expired"})
 
 
-def test_the_receiver_refuses_an_expired_message(world, monkeypatch):
+def test_the_receiver_refuses_an_expired_message(world, wait_until):
     # Arrange
-    message = courier.wrap(world.sealed, "a", world.public["a"], world.folder / "sender", expires=int(time.time()) + 9)
-    age(monkeypatch, 9)
+    end = soon()
+    message = courier.wrap(world.sealed, "a", world.public["a"], world.folder / "sender", expires=end)
+    wait_until(end)
     # Act
     why = world.refused(courier.Expired, lambda: world.open(message=message))
     # Assert
@@ -297,11 +298,12 @@ def test_the_receiver_refuses_an_expired_message(world, monkeypatch):
 
 
 @pytest.mark.parametrize("step", ["restore", "fetch"])
-def test_a_message_that_expires_after_it_was_opened_is_refused_too(world, monkeypatch, step):
+def test_a_message_that_expires_after_it_was_opened_is_refused_too(world, wait_until, step):
     # Arrange
-    message = courier.wrap(world.sealed, "a", world.public["a"], world.folder / "sender", expires=int(time.time()) + 9)
+    end = soon() + 1
+    message = courier.wrap(world.sealed, "a", world.public["a"], world.folder / "sender", expires=end)
     delivery = world.open(message=message)
-    age(monkeypatch, 9)
+    wait_until(end)
     use = {
         "restore": lambda: world.restore(delivery),
         "fetch": lambda: courier.fetch(delivery, ["http://localhost:1/"], world.relay),

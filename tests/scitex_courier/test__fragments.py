@@ -196,10 +196,10 @@ def test_a_configuration_that_makes_no_sense_is_refused(make_world, change):
     assert "configuration" in reason
 
 
-@pytest.mark.skipif(not os.path.ismount("/dev/shm"), reason="needs a folder that is a mount point")
+@pytest.mark.skipif(not os.path.ismount("/proc"), reason="needs a folder that is a mount point")
 def test_a_mount_point_is_refused_with_a_reason_before_any_work(world, tmp_path):
     # Arrange
-    mount, side = Path("/dev/shm"), tmp_path / "y" / "side"
+    mount, side = Path("/proc"), tmp_path / "y" / "side"
     # Act
     why = world.refused(ValueError, lambda: courier.seal(world.source, mount, side, chunk=CHUNK))
     # Assert
@@ -352,18 +352,14 @@ def test_more_pieces_than_a_receiver_takes_are_not_made(world):
     assert "make them larger" in why
 
 
-def test_a_pipe_does_not_get_around_the_limit_of_pieces(world, monkeypatch):
-    # Arrange
-    monkeypatch.setattr(_fragments, "MOST_PIECES", 5)
+def test_a_pipe_does_not_get_around_the_limit_of_pieces(world):
+    # Arrange: a program of its own writes, because a pipe may hold less than all of it
     pipe = world.folder / "pipe"
     os.mkfifo(pipe)
-    handle = os.open(pipe, os.O_RDWR)
-    os.write(handle, b"x" * 10 * 1024)
-    holder = subprocess.Popen(["sleep", "1"], stdin=handle)  # without the limit the pipe ends after a second
-    os.close(handle)
+    writer = subprocess.Popen(["sh", "-c", 'head -c 10240 /dev/zero > "$0"', pipe], stderr=subprocess.DEVNULL)
+    folders = world.folder / "r", world.folder / "s"
     # Act
-    why = world.refused(ValueError, lambda: courier.seal(pipe, world.folder / "r", world.folder / "s", chunk=1024))
-    holder.kill()
-    holder.wait()
+    why = world.refused(ValueError, lambda: courier.seal(pipe, *folders, chunk=1024, max_pieces=5))
+    writer.wait()
     # Assert
-    assert ("make them larger" in why, list((world.folder / "r").iterdir())) == (True, [])
+    assert ("make them larger" in why, list(folders[0].iterdir())) == (True, [])

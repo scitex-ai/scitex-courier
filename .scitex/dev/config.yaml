@@ -1,0 +1,4 @@
+audit:
+  root-whitelist:
+    # containers/: the recipe of the container and its version lists. It is not part of the installed package.
+    dirs: [containers]

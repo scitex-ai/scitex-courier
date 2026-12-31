@@ -275,11 +275,10 @@ def test_a_key_with_a_passphrase_stays_shut_without_it(desk, word, content, code
     assert (done.exit_code, desk.target.exists()) == (code, False)
 
 
-def test_a_message_over_its_time_has_the_exit_code_of_a_refusal(desk, monkeypatch):
+def test_a_message_over_its_time_has_the_exit_code_of_a_refusal(desk):
     # Arrange
-    now = time.time()
-    desk.seal("--valid-hours", 1, devices=("b",))
-    monkeypatch.setattr(time, "time", lambda: now + 2 * 3600)
+    desk.seal("--valid-hours", 1 / 3600, devices=("b",))
+    time.sleep(2)
     # Act
     done = desk.restore(device="b")
     # Assert

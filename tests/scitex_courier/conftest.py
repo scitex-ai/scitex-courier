@@ -4,6 +4,8 @@ import http.server
 import os
 import shutil
 import threading
+import time
+from pathlib import Path
 
 import pytest
 
@@ -53,6 +55,33 @@ class World:
         with pytest.raises(courier.Incomplete) as error:
             do()
         return len(error.value.missing), len(error.value.damaged)
+
+
+@pytest.fixture
+def wait_until():
+    """Let the real clock reach a moment (Unix time)."""
+
+    def _wait(moment):
+        while time.time() < moment:
+            time.sleep(0.05)
+
+    return _wait
+
+
+@pytest.fixture
+def broken_package(tmp_path):
+    """A copy of this package with one fault put into its code: the environment for a program that uses it."""
+
+    def _break(module, right, wrong):
+        root = tmp_path / "broken"
+        copy = root / "scitex_courier"
+        shutil.copytree(Path(courier.__file__).parent, copy, ignore=shutil.ignore_patterns("__pycache__"))
+        code = (copy / module).read_text(encoding="utf-8")
+        assert code.count(right) == 1, "the line to break is not there any more"
+        (copy / module).write_text(code.replace(right, wrong), encoding="utf-8")
+        return {**os.environ, "PYTHONPATH": str(root)}
+
+    return _break
 
 
 @pytest.fixture(scope="session")

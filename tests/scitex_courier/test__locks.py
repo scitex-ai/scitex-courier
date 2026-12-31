@@ -1,7 +1,8 @@
 """A copied key file must be of no use without what it was locked with."""
 
+import contextlib
 import json
-import shutil
+import os
 
 import pytest
 
@@ -12,12 +13,19 @@ PASSPHRASE = "correct horse battery staple"
 
 
 @pytest.fixture
-def number(tmp_path, monkeypatch):
+def number(tmp_path):
     """The hardware number of a machine, in a file that the test may change."""
     path = tmp_path / "serial-number"
     path.write_bytes(b"10000000a1b2c3d4\0")
-    monkeypatch.setattr(_locks, "_NUMBERS", ("/nonexistent", str(path)))
     return path
+
+
+def lock(number, locks=("machine",), passphrase=None):
+    return _locks.lock(b"PRIVATE", locks, passphrase, ("/nonexistent", str(number)))
+
+
+def unlock(number, content, passphrase=None):
+    return _locks.unlock(content, passphrase, ("/nonexistent", str(number)))
 
 
 def refused(do):
@@ -26,36 +34,52 @@ def refused(do):
     return str(error.value)
 
 
-@pytest.mark.parametrize(
-    "options", [{"passphrase": PASSPHRASE}, {"locks": ["machine"]}, {"passphrase": PASSPHRASE, "locks": ["machine"]}]
-)
-def test_a_locked_key_opens_the_message(world, number, options):
+@pytest.mark.parametrize("passphrase", [None, PASSPHRASE])
+def test_the_same_machine_opens_what_it_locked(number, passphrase):
     # Arrange
-    public = courier.create_device(world.folder / "locked", **options)
+    content = lock(number, passphrase=passphrase)
+    # Act
+    private = unlock(number, content, passphrase)
+    # Assert
+    assert private == b"PRIVATE"
+
+
+def test_a_device_is_locked_to_the_machine_if_that_shows_a_number(tmp_path):
+    # Arrange
+    shown = any(os.access(path, os.R_OK) for path in _locks._NUMBERS)
+    # Act
+    with contextlib.suppress(ValueError):
+        courier.create_device(tmp_path / "k", locks=["machine"])
+    # Assert
+    assert (tmp_path / "k").exists() == shown
+
+
+def test_a_locked_key_opens_the_message(world):
+    # Arrange
+    public = courier.create_device(world.folder / "locked", passphrase=PASSPHRASE)
     message = courier.wrap(world.sealed, "c", public, world.folder / "sender")
-    key = courier.KeyFile(world.folder / "locked", options.get("passphrase"))
+    key = courier.KeyFile(world.folder / "locked", PASSPHRASE)
     # Act
     delivery = courier.unwrap(message, "c", key, world.public["sender"])
     # Assert
     assert delivery.key == world.sealed.key
 
 
-def test_the_key_does_not_stand_in_the_file(tmp_path, number):
+def test_the_key_does_not_stand_in_the_file(number):
     # Arrange
-    courier.create_device(tmp_path / "k", passphrase=PASSPHRASE, locks=["machine"])
+    words = (b"PRIVATE", PASSPHRASE.encode(), b"a1b2c3d4")
     # Act
-    text = (tmp_path / "k").read_text()
+    content = lock(number, passphrase=PASSPHRASE)
     # Assert
-    assert [word in text for word in ("PRIVATE", PASSPHRASE, "a1b2c3d4")] == [False, False, False]
+    assert [word in content for word in words] == [False, False, False]
 
 
-def test_a_copy_on_another_machine_does_not_open(tmp_path, number):
+def test_a_copy_on_another_machine_does_not_open(number):
     # Arrange
-    courier.create_device(tmp_path / "k", locks=["machine"])
-    shutil.copy(tmp_path / "k", tmp_path / "copy")
+    content = lock(number)
     number.write_bytes(b"10000000ffffeeee")
     # Act
-    why = refused(lambda: _keys._private(tmp_path / "copy"))
+    why = refused(lambda: unlock(number, content))
     # Assert
     assert "another machine" in why
 
@@ -80,14 +104,12 @@ def test_the_right_passphrase_is_needed(tmp_path, given, said):
         lambda head: head.update(more=1),
     ],
 )
-def test_no_lock_can_be_taken_out_of_the_file(tmp_path, number, change):
+def test_no_lock_can_be_taken_out_of_the_file(number, change):
     # Arrange
-    courier.create_device(tmp_path / "k", passphrase=PASSPHRASE, locks=["machine"])
-    head = json.loads((tmp_path / "k").read_text())
+    head = json.loads(lock(number, passphrase=PASSPHRASE))
     change(head)
-    (tmp_path / "k").write_text(json.dumps(head))
     # Act
-    why = refused(lambda: _keys._private(courier.KeyFile(tmp_path / "k", PASSPHRASE)))
+    why = refused(lambda: unlock(number, json.dumps(head), PASSPHRASE))
     # Assert
     assert "does not open" in why
 
@@ -103,13 +125,13 @@ def test_a_broken_file_is_a_fault_on_this_side(tmp_path, content):
 
 
 @pytest.mark.parametrize("empty", [b"", b"\0", b"0000000000000000", b"ffffffff-ffff-ffff-ffff-ffffffffffff"])
-def test_a_machine_without_a_real_number_is_refused(tmp_path, number, empty):
+def test_a_machine_without_a_real_number_is_refused(number, empty):
     # Arrange
     number.write_bytes(empty)
     # Act
-    why = refused(lambda: courier.create_device(tmp_path / "k", locks=["machine"]))
+    why = refused(lambda: lock(number))
     # Assert
-    assert ("no hardware number" in why, (tmp_path / "k").exists()) == (True, False)
+    assert "no hardware number" in why
 
 
 @pytest.mark.parametrize("options", [{"passphrase": ""}, {"locks": ["moon"]}, {"locks": ["passphrase"]}])
