@@ -196,10 +196,10 @@ def test_a_configuration_that_makes_no_sense_is_refused(make_world, change):
     assert "configuration" in reason
 
 
-@pytest.mark.skipif(not os.path.ismount("/dev/shm"), reason="needs a folder that is a mount point")
+@pytest.mark.skipif(not os.path.ismount("/proc"), reason="needs a folder that is a mount point")
 def test_a_mount_point_is_refused_with_a_reason_before_any_work(world, tmp_path):
     # Arrange
-    mount, side = Path("/dev/shm"), tmp_path / "y" / "side"
+    mount, side = Path("/proc"), tmp_path / "y" / "side"
     # Act
     why = world.refused(ValueError, lambda: courier.seal(world.source, mount, side, chunk=CHUNK))
     # Assert
@@ -331,3 +331,35 @@ def test_a_folder_is_synced_after_the_last_rename_into_it(world, tmp_path, name)
     last = max(i for i, event in enumerate(seen) if event == ["renamed into", str(root / name)])
     # Assert
     assert seen[last + 1 : last + 3] == [["opened", str(root / name)], ["synced", ""]]
+
+
+def test_pieces_that_no_receiver_takes_are_not_made(world):
+    # Arrange
+    chunk = _fragments.MOST_CHUNK + 1
+    # Act
+    why = world.refused(ValueError, lambda: courier.seal(world.source, world.relay, world.side, chunk=chunk))
+    # Assert
+    assert "no receiver" in why
+
+
+def test_more_pieces_than_a_receiver_takes_are_not_made(world):
+    # Arrange
+    with open(world.source, "wb") as f:
+        f.truncate(1024 * _fragments.MOST_PIECES)  # takes no room on the disk
+    # Act
+    why = world.refused(ValueError, lambda: courier.seal(world.source, world.relay, world.side, chunk=1024))
+    # Assert
+    assert "make them larger" in why
+
+
+def test_a_pipe_does_not_get_around_the_limit_of_pieces(world):
+    # Arrange: a program of its own writes, because a pipe may hold less than all of it
+    pipe = world.folder / "pipe"
+    os.mkfifo(pipe)
+    writer = subprocess.Popen(["sh", "-c", 'head -c 10240 /dev/zero > "$0"', pipe], stderr=subprocess.DEVNULL)
+    folders = world.folder / "r", world.folder / "s"
+    # Act
+    why = world.refused(ValueError, lambda: courier.seal(pipe, *folders, chunk=1024, max_pieces=5))
+    writer.wait()
+    # Assert
+    assert ("make them larger" in why, list(folders[0].iterdir())) == (True, [])

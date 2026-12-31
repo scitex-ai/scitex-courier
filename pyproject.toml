@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scitex-courier"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deliver a file through relays that must not be able to read it (prototype)"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -83,6 +83,8 @@ include = [
     "/CLA.md",
     "/CONTRIBUTING.md",
     "/CHANGELOG.md",
+    "/.github/ci/check-tag.sh",
+    "/containers",
 ]
 artifacts = ["src/scitex_courier/_sphinx_html"]
 

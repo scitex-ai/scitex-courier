@@ -1,0 +1,5 @@
+# The versions of the Python packages in the container. Change them by hand, then build and run the tests again.
+cffi==2.1.1
+click==8.5.1
+cryptography==51.0.1
+pycparser==3.12
