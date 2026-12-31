@@ -163,7 +163,10 @@ def test_the_tpm_opens_what_it_locked(tmp_path):
     # Act
     private = _keys._private(tmp_path / "k")
     # Assert
-    assert _keys._pem(private.public_key()) == public
+    assert (private.signing.public_key(), private.encryption.public_key()) == (
+        _keys._public(public).signing,
+        _keys._public(public).encryption,
+    )
 
 
 @needs_tpm

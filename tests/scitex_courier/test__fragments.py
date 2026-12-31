@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,18 @@ def test_size_and_time_do_not_tell_the_pieces_apart(world):
     # Act
     looks = {(s.st_size, s.st_mtime_ns) for s in pieces}
     # Assert
-    assert looks == {(CHUNK + 16, 0)}
+    assert looks == {(CHUNK + 16, _fragments._PIECE_TIME * 10**9)}
+
+
+def test_a_piece_can_be_added_to_a_zip_archive(world, tmp_path):
+    # Arrange
+    piece = next(world.relay.iterdir())
+    # Act
+    with zipfile.ZipFile(tmp_path / "pieces.zip", "w") as archive:
+        archive.write(piece, piece.name)
+        names = archive.namelist()
+    # Assert
+    assert names == [piece.name]
 
 
 @pytest.mark.parametrize("side_pieces", [1, 2])
@@ -181,7 +193,7 @@ def test_a_carrier_of_the_message_cannot_confirm_a_guessed_file(world):
     assert guessed != world.sealed.config
 
 
-@pytest.mark.parametrize("change", [{"size": -1}, {"sha256": "short"}])
+@pytest.mark.parametrize("change", [{"size": -1}, {"sha256": "short"}, {"sha256": "z" * 64}])
 def test_a_configuration_that_makes_no_sense_is_refused(make_world, change):
     # Arrange
     world = make_world(0)
@@ -196,27 +208,28 @@ def test_a_configuration_that_makes_no_sense_is_refused(make_world, change):
     assert "configuration" in reason
 
 
-@pytest.mark.skipif(not os.path.ismount("/proc"), reason="needs a folder that is a mount point")
-def test_a_mount_point_is_refused_with_a_reason_before_any_work(world, tmp_path):
+def test_restore_validates_the_signed_names_on_the_separate_path(world):
     # Arrange
-    mount, side = Path("/proc"), tmp_path / "y" / "side"
+    signed = dataclasses.replace(world.sealed, side=world.sealed.side[::-1])
     # Act
-    why = world.refused(ValueError, lambda: courier.seal(world.source, mount, side, chunk=CHUNK))
+    why = world.untrusted(lambda: world.restore(signed))
     # Assert
-    assert "subfolder" in why
+    assert "names on the separate path" in why
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root may write everywhere")
 def test_a_side_path_that_cannot_be_written_leaves_nothing_on_the_other(world, tmp_path):
     # Arrange
     relay, closed = tmp_path / "z" / "relay", tmp_path / "closed"
-    (closed / "side").mkdir(parents=True)
+    closed.mkdir()
     closed.chmod(0o500)
     # Act
-    world.refused(PermissionError, lambda: courier.seal(world.source, relay, closed / "side", chunk=CHUNK))
-    closed.chmod(0o700)
+    try:
+        world.refused(PermissionError, lambda: courier.seal(world.source, relay, closed, chunk=CHUNK))
+    finally:
+        closed.chmod(0o700)
     # Assert
-    assert [p.name for p in relay.parent.iterdir()] == ["relay"]
+    assert list(relay.iterdir()) == []
 
 
 # ---- crashes, full disks and power loss: real signals, real limits, real system calls ----
@@ -236,12 +249,12 @@ def stopped_between_renames(tmp_path):
     for attempt in range(20):
         relay, side = tmp_path / f"r{attempt}" / "relay", tmp_path / f"s{attempt}" / "side"
         process = subprocess.Popen([sys.executable, "-c", SEAL, source, relay, side], env=ENV, stderr=subprocess.PIPE)
-        while process.poll() is None and not (relay.is_dir() and any(relay.iterdir())):
+        while process.poll() is None and not (relay.is_dir() and any(p.is_file() for p in relay.iterdir())):
             time.sleep(0.0002)
         if process.returncode is None:
             process.send_signal(signal.SIGSTOP)
             _, status = os.waitpid(process.pid, os.WUNTRACED)
-            if os.WIFSTOPPED(status) and side.is_dir() and not any(side.iterdir()):
+            if os.WIFSTOPPED(status) and side.is_dir() and not any(p.is_file() for p in side.iterdir()):
                 break
         process.kill()
         process.communicate()
@@ -259,7 +272,7 @@ def test_a_kill_while_sealing_leaves_only_whole_pieces_in_the_folders(stopped_be
     # Act
     process.kill()
     process.communicate()
-    sizes = {p.stat().st_size for p in [*relay.iterdir(), *side.iterdir()]}
+    sizes = {p.stat().st_size for p in [*relay.iterdir(), *side.iterdir()] if p.is_file()}
     # Assert
     assert (process.returncode, sizes) == (-signal.SIGKILL, {CHUNK + 16})
 
@@ -268,13 +281,22 @@ def test_a_seal_that_fails_between_renames_takes_its_pieces_back(stopped_between
     # somebody deletes the prepared pieces of the separate path
     # Arrange
     process, relay, side = stopped_between_renames
-    shutil.rmtree(next(side.parent.glob(_fragments.STAGING + "*")))
+    shutil.rmtree(next(side.glob(_fragments.STAGING + "*")))
     # Act
     process.send_signal(signal.SIGCONT)
     _, error = process.communicate()
     left = [p for folder in (relay.parent, side.parent) for p in folder.rglob("*") if p not in (relay, side)]
     # Assert
     assert (b"FileNotFoundError" in error, left) == (True, [])
+
+
+def test_staging_directories_are_inside_their_destinations(stopped_between_renames):
+    # Arrange
+    _, relay, side = stopped_between_renames
+    # Act
+    parents = {stage.parent for folder in (relay, side) for stage in folder.glob(_fragments.STAGING + "*")}
+    # Assert
+    assert parents == {relay, side}
 
 
 LIMITED = """

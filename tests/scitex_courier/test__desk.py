@@ -170,7 +170,7 @@ def test_nobody_can_ask_in_the_name_of_another_device(world, held):
 def test_an_old_request_is_refused(world, held):
     # Arrange
     body = {"file": world.sealed.file_id, "device": "a", "at": int(time.time()) - 302}
-    request = _keys._sign(_keys._private(world.folder / "a"), "request", body)
+    request = _keys._sign(_keys._private(world.folder / "a").signing, "request", body)
     # Act
     world.untrusted(lambda: held.answer(request))
     # Assert

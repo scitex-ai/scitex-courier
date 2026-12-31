@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -28,6 +29,8 @@ CHUNK = 1024 * 1024
 TAG = 16
 MOST_CHUNK, MOST_PIECES = 64 * 1024 * 1024, 1 << 20  # what a receiver takes, if it is not told otherwise
 STAGING = ".scitex-courier-"  # left behind only by a kill or a power loss; safe to delete
+_PIECE_TIME = 315_619_200  # 1980-01-02 UTC, within the ZIP date range even west of UTC
+_HASH = re.compile("[0-9a-f]{64}")
 
 
 class Untrusted(Exception):
@@ -78,9 +81,15 @@ class Delivery:
 
             return opens
 
+        if side:
+            self._check_side(cipher)
+            return {name: check(index) for index, name in enumerate(self.side)}
         first = len(self.side)
-        numbers = range(first) if side else range(first, first + self.relayed)
-        return {cipher.name(i): check(i) for i in numbers}
+        return {cipher.name(i): check(i) for i in range(first, first + self.relayed)}
+
+    def _check_side(self, cipher):
+        if not self.side or any(name != cipher.name(i) for i, name in enumerate(self.side)):
+            raise Untrusted("the names on the separate path do not match the delivery")
 
     def _in_time(self):
         if self.expires is not None and time.time() >= self.expires:
@@ -123,8 +132,8 @@ def _sync(folder):
 def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1, max_pieces=MOST_PIECES):
     """Write the pieces of ``source`` into the folders ``relay`` and ``side``. Give the result to ``wrap``.
 
-    The pieces appear only when all are made, in the order of their names and with one time
-    stamp, so that neither tells their order in the file. The creation times on this disk still do.
+    The pieces appear under their final names only when all are made. They are published
+    in name order with the same modification time. The staging disk can retain their creation order.
 
     ``max_pieces``: refuse a file that needs more. A receiver takes no more than the default if it is not told
     otherwise.
@@ -138,8 +147,6 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1, max_pieces=MOST_PIE
         raise ValueError("the two paths need two folders, neither inside the other")
     for folder in (relay, side):
         folder.mkdir(parents=True, exist_ok=True)
-        if folder.stat().st_dev != folder.parent.stat().st_dev:  # pieces are prepared beside it, then renamed
-            raise ValueError(f"{folder} is a mount point: give a subfolder of it")
     many = f"more than {max_pieces} pieces, which no receiver would take: make them larger"
     if source.stat().st_size > chunk * (max_pieces - 1):  # one piece is the configuration
         raise ValueError(many)
@@ -148,7 +155,7 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1, max_pieces=MOST_PIE
     staged, placed = {}, []
     try:
         for folder in (relay, side):
-            staged[folder] = Path(tempfile.mkdtemp(dir=folder.parent, prefix=STAGING))
+            staged[folder] = Path(tempfile.mkdtemp(dir=folder, prefix=STAGING))
         with source.open("rb") as f:
             while block := f.read(chunk):
                 count += 1
@@ -167,9 +174,9 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1, max_pieces=MOST_PIE
         (staged[side] / cipher.name(0)).write_bytes(cipher.close(0, config))
         for folder, temporary in staged.items():
             for name in sorted(p.name for p in temporary.iterdir()):
+                os.utime(temporary / name, (_PIECE_TIME, _PIECE_TIME))
                 with open(temporary / name, "rb") as f:
                     os.fsync(f.fileno())
-                os.utime(temporary / name, (0, 0))
                 os.replace(temporary / name, folder / name)
                 placed.append(folder / name)
             _sync(folder)
@@ -213,10 +220,11 @@ def restore(delivery, relay, side, target):
     delivery._in_time()
     relay, side, target = Path(relay), Path(side), Path(target)
     cipher, last = _Cipher(delivery), len(delivery.side) - 1 + delivery.relayed
+    delivery._check_side(cipher)
 
     def opened(index):
-        folder = side if index < len(delivery.side) else relay
-        data = _read(folder / cipher.name(index), delivery.chunk + TAG)
+        path = side / delivery.side[index] if index < len(delivery.side) else relay / cipher.name(index)
+        data = _read(path, delivery.chunk + TAG)
         if data is None:
             raise InvalidTag
         return cipher.open(index, data)
@@ -274,7 +282,7 @@ def _config(raw, delivery, pieces):
         config = json.loads(raw.rstrip(b"\0"))
         size = config["size"]
         right = type(size) is int and size >= 0 and type(config["name"]) is str
-        right = right and type(config["sha256"]) is str and len(config["sha256"]) == 64
+        right = right and type(config["sha256"]) is str and _HASH.fullmatch(config["sha256"]) is not None
         right = right and pieces == -(-size // delivery.chunk)
     except (ValueError, KeyError, TypeError, RecursionError):
         right = False

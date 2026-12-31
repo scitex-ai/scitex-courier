@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+from scitex_courier import _keys
+
 
 def test_every_named_device_can_restore_the_file(sealed):
     # Arrange
@@ -145,22 +147,26 @@ def test_a_dry_run_of_restoring_writes_nothing(sealed):
     assert (done.exit_code, target.exists()) == (0, False)
 
 
-def test_a_new_public_key_is_printed(run, tmp_path):
+def test_new_public_keys_are_printed(run, tmp_path):
     # Arrange
     private = tmp_path / "new.pem"
     # Act
     done = run("create-device", private)
+    public_keys = _keys._public(done.stdout_bytes)
+    private_keys = _keys._private(private)
     # Assert
-    assert (done.stdout[:26], private.is_file()) == ("-----BEGIN PUBLIC KEY-----", True)
+    assert public_keys.signing.public_numbers() == private_keys.signing.public_key().public_numbers()
 
 
-def test_a_new_public_key_goes_to_a_file(run, tmp_path):
+def test_new_public_keys_go_to_a_file(run, tmp_path):
     # Arrange
-    public = tmp_path / "new.pub"
+    private, public = tmp_path / "new.pem", tmp_path / "new.pub"
     # Act
-    run("create-device", tmp_path / "new.pem", "--public", public)
+    run("create-device", private, "--public", public)
+    public_keys = _keys._public(public.read_bytes())
+    private_keys = _keys._private(private)
     # Assert
-    assert public.read_text().startswith("-----BEGIN PUBLIC KEY-----")
+    assert public_keys.encryption.public_numbers() == private_keys.encryption.public_key().public_numbers()
 
 
 @pytest.mark.parametrize("public", ["same.pem", "no/folder.pub", "old.pub"])
