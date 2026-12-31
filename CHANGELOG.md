@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+Still a prototype.
+
 ### Added
 - `fetch` and `fetch-pieces` bring the pieces from several relays (ordinary web servers) at the same time. They check
   each piece before it is saved, go on after a break, and keep to a speed limit.
