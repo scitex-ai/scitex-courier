@@ -61,7 +61,7 @@ def announce(delivery, relay, sender_private):
     With it a device can fetch and check the pieces before it has the key. It holds no key and
     nothing that a relay does not see anyway, so it may travel over the relays.
     """
-    private, pieces = _private(sender_private), {}
+    private, pieces = _private(sender_private).signing, {}
     for name in sorted(delivery.wanted()):
         with open(Path(relay) / name, "rb") as f:
             pieces[name] = hashlib.file_digest(f, "sha256").hexdigest()
@@ -71,7 +71,7 @@ def announce(delivery, relay, sender_private):
 
 def read_notice(notice, sender_public, *, max_chunk=MOST_CHUNK, max_pieces=MOST_PIECES):
     """Check a notice and return it as Notice for ``fetch``; raises Untrusted."""
-    body = _check(_public(sender_public), "notice", notice, {"file", "chunk", "pieces", "sender"})
+    body = _check(_public(sender_public).signing, "notice", notice, {"file", "chunk", "pieces", "sender"})
     pieces, chunk = body["pieces"], body["chunk"]
     right = type(chunk) is int and 1024 <= chunk <= max_chunk and type(pieces) is dict and len(pieces) <= max_pieces
     right = right and _matches(_ID, body["file"])
@@ -85,7 +85,9 @@ def request_key(file_id, device, device_private):
 
     Ask only when all pieces have arrived: until then the sender can still cancel this device.
     """
-    return _sign(_private(device_private), "request", {"file": file_id, "device": device, "at": int(time.time())})
+    return _sign(
+        _private(device_private).signing, "request", {"file": file_id, "device": device, "at": int(time.time())}
+    )
 
 
 class Desk:
@@ -156,7 +158,8 @@ class Desk:
         devices = self._facts(file_id)[0]["devices"]
         # a name that is not there takes as long as one that is: its signature is checked with another key
         entry = devices.get(device) or next(iter(devices.values()))
-        body = _check(_public(entry["key"].encode()), "request", request, {"file", "device", "at"})
+        public = _public(entry["key"].encode()).signing
+        body = _check(public, "request", request, {"file", "device", "at"})
         if device not in devices:
             raise Untrusted("not a device of this file")
         if type(body["at"]) is not int or abs(time.time() - body["at"]) > skew:

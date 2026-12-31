@@ -129,7 +129,7 @@ def cli(context, as_json, passphrase_file):  # fmt: skip
 
 @cli.command("create-device")
 @click.argument("private", type=_PATH)
-@click.option("--public", type=_PATH, help="File for the public key. Without it the key is printed.")
+@click.option("--public", type=_PATH, help="File for the public keys. Without it the keys are printed.")
 @click.option(
     "--lock",
     "locks",
@@ -141,10 +141,10 @@ def cli(context, as_json, passphrase_file):  # fmt: skip
 @_yes
 @_json
 def create_device_command(private, public, locks, dry_run, yes, as_json):  # fmt: skip
-    """Make a key pair for one device. The private key stays in the file PRIVATE.
+    """Make signing and encryption keys for one device. Both private keys go in PRIVATE.
 
-    An existing file is never replaced. Without --lock and --passphrase-file the private key is not encrypted:
-    a copy of the file is then as good as the file. With them, all of them are needed to use the key.
+    An existing file is never replaced. Use --lock or --passphrase-file to encrypt the private keys.
+    Opening an encrypted key file requires every lock and passphrase used to create it.
 
     \b
     Example:
@@ -161,16 +161,16 @@ def create_device_command(private, public, locks, dry_run, yes, as_json):  # fmt
         if dry_run:
             return _show({"dry_run": True, **facts}, as_json)
         passphrase = click.get_current_context().find_root().obj
-        pem = create_device(private, passphrase=passphrase, locks=locks)
+        public_keys = create_device(private, passphrase=passphrase, locks=locks)
         if public:
             with public.open("xb") as f:
-                f.write(pem)
+                f.write(public_keys)
         if as_json:
-            _show({**facts, "public_key": pem.decode()}, as_json)
+            _show({**facts, "public_key": public_keys.decode()}, as_json)
         elif public:
             _show(facts, as_json)
         else:
-            click.echo(pem, nl=False)
+            click.echo(public_keys, nl=False)
 
 
 def _devices(context, option, values):

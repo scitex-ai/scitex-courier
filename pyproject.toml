@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "scitex-courier"
-version = "0.2.0"
+version = "0.3.0"
 description = "Deliver a file through relays that must not be able to read it (prototype)"
 readme = "README.md"
 license = "AGPL-3.0-only"

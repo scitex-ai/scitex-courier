@@ -61,7 +61,7 @@ def test_a_device_cannot_claim_the_file_of_another(world):
     # b takes the message for a, names itself as the sender and signs
     # Arrange
     body = {k: v for k, v in world.message.items() if k != "signature"}
-    private = _keys._private(world.folder / "b")
+    private = _keys._private(world.folder / "b").signing
     body["sender"] = _keys._fingerprint(private.public_key())
     message = _keys._sign(private, "message", body)
     # Act
@@ -75,6 +75,7 @@ HOSTILE = [
     {"chunk": 10**12},
     {"chunk": 1},
     {"side": ()},
+    {"side": ("0" * 64,)},
     {"key": b"short"},
     {"file_id": "../../etc"},
     {"config": "x"},
@@ -141,6 +142,39 @@ def test_a_private_key_is_never_overwritten(world):
 def pem(private, encryption=None):
     encryption = encryption or serialization.NoEncryption()
     return private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption)
+
+
+def test_new_devices_have_distinct_rsa_keys_for_each_role(world):
+    # Arrange
+    public = _keys._public(world.public["a"])
+    # Act
+    moduli = {public.signing.public_numbers().n, public.encryption.public_numbers().n}
+    # Assert
+    assert len(moduli) == 2
+
+
+def test_a_message_wraps_the_delivery_key_for_the_encryption_key(world):
+    # Arrange
+    message = world.message
+    encryption_key = _keys._private(world.folder / "a").encryption
+    label = _keys._oaep(message["file"], message["device"], message["sender"])
+    # Act
+    key = encryption_key.decrypt(bytes.fromhex(message["key"]), label)
+    # Assert
+    assert key == world.sealed.key
+
+
+@pytest.mark.parametrize(("sender", "device"), [("legacy", "a"), ("sender", "legacy"), ("legacy", "legacy")])
+def test_a_legacy_single_key_file_still_works(world, sender, device):
+    # Arrange
+    private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    (world.folder / "legacy").write_bytes(pem(private))
+    world.public["legacy"] = _keys._pem(private.public_key())
+    message = world.wrap(device, sender=sender)
+    # Act
+    world.restore(world.open(device, message, sender=sender))
+    # Assert
+    assert world.target.read_bytes() == world.source.read_bytes()
 
 
 def broken(kind):

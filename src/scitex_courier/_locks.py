@@ -1,7 +1,7 @@
 """Private keys that are of no use in a copy of the disk.
 
 A locked key file opens only with everything it was locked with: a passphrase, the hardware number of the
-machine, a TPM, or several of them together. Without a lock the file is an ordinary PEM file.
+machine, a TPM, or several of them together. Without a lock the keys are stored in plain text.
 """
 
 from __future__ import annotations
