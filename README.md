@@ -57,7 +57,7 @@ courier.restore(delivery, "to-relays", "separate-path", "restored.mp4")
 
 - `delivery.wanted()` names the pieces to fetch from the relays.
 - `restore` checks everything before it writes the first byte. `Incomplete` names the pieces to fetch again; `Untrusted` means that fetching single pieces again does not help: empty the folders and start anew.
-- Give `seal` ordinary folders, not a mount point itself: the pieces are prepared beside them.
+- `seal` stages pieces inside each destination, including mount points. Configure sync tools to ignore `.scitex-courier-*`.
 - How the folders and the message travel is up to you (a sync program, a disk). If the relays run a web server, `fetch` brings the pieces.
 
 ### Make a copied disk useless
@@ -226,7 +226,8 @@ Exit code 3: pieces are missing or damaged, and their names are printed. Exit co
 - The status page has no password: every user of the machine can open it. It shows device names and states, no content and no key.
 - A message without a time limit stays valid. Remember the `file_id` you have accepted, or look at `created`.
 - The names of the devices and their public keys must be exchanged in a way you trust.
-- `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or a power loss, a file or folder `.scitex-courier-…` can stay beside your folders; during `restore` it can hold readable text. Delete it.
+- New devices use separate RSA keys for signing and encryption. Courier 0.3.0 can still use single-key PEM files from earlier releases. Upgrade both sides before exchanging new key files.
+- `restore` reads every piece twice and needs disk space for the pieces and the file. After a kill or power loss, `.scitex-courier-…` may remain inside a piece folder or beside the restore target. The latter can contain readable text. Delete leftovers after the operation has stopped.
 
 ## Environment Variables
 

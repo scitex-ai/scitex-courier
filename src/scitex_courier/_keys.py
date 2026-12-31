@@ -7,19 +7,50 @@ import json
 import os
 import re
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Generic, TypeVar
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from ._fragments import MOST_CHUNK, MOST_PIECES, Delivery, Untrusted
+from ._fragments import MOST_CHUNK, MOST_PIECES, Delivery, Untrusted, _Cipher
 from ._locks import KeyFile, lock, unlock
 
 _SHA = hashes.SHA256()
 _PSS = padding.PSS(padding.MGF1(_SHA), 32)
 _BITS = 3072  # the RSA keys we make, and the shortest we accept from the other side
 _FIELDS = {"file", "device", "sender", "created", "chunk", "relayed", "side", "config", "key"}
+_KEY_FORMAT = b"scitex-courier/v2/keys\n"
+_RSAKey = TypeVar("_RSAKey", rsa.RSAPrivateKey, rsa.RSAPublicKey)
+
+
+@dataclass(frozen=True)
+class _Keys(Generic[_RSAKey]):
+    signing: _RSAKey
+    encryption: _RSAKey
+
+
+def _encode_keys(signing, encryption):
+    return _KEY_FORMAT + json.dumps({"signing": signing.decode(), "encryption": encryption.decode()}).encode() + b"\n"
+
+
+def _decode_keys(data, load):
+    if not data.startswith(_KEY_FORMAT):
+        legacy = load(data)
+        return _Keys(legacy, legacy)
+    fields = json.loads(data[len(_KEY_FORMAT) :])
+    if not isinstance(fields, dict) or fields.keys() != {"signing", "encryption"}:
+        raise ValueError("expected signing and encryption keys")
+    if not all(isinstance(value, str) for value in fields.values()):
+        raise ValueError("expected PEM text for each key")
+    signing, encryption = (load(fields[role].encode()) for role in ("signing", "encryption"))
+    public = (key.public_key() if isinstance(key, rsa.RSAPrivateKey) else key for key in (signing, encryption))
+    sign_public, encryption_public = public
+    if sign_public.public_numbers().n == encryption_public.public_numbers().n:
+        raise ValueError("signing and encryption need distinct RSA keys")
+    return _Keys(signing, encryption)
 
 
 def _pem(public):
@@ -61,22 +92,29 @@ def _check(public, purpose, statement, fields, optional=frozenset()):
 
 
 def create_device(path, *, passphrase=None, locks=()):
-    """A new key pair: the private key in ``path`` (readable by the owner only), the public key returned as PEM.
+    """Create separate RSA keys for signing and encryption. Write the private keys to ``path`` (owner only).
 
+    Returns both public keys in one SciTeX Courier key file as bytes.
     Without a lock, a copy of the file is as good as the file. ``locks``: ``"machine"`` (the hardware number of
     this machine) and ``"tpm"`` (its TPM; needs tpm2-tools). With ``passphrase`` or several locks, all of them
     are needed. If the machine, the TPM or the passphrase is lost, so is the key: make a new device then.
     To use a key with a passphrase, give ``KeyFile(path, passphrase)`` in place of the path.
     """
-    private = rsa.generate_private_key(public_exponent=65537, key_size=_BITS)
-    data = private.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    signing = rsa.generate_private_key(public_exponent=65537, key_size=_BITS)
+    encryption = rsa.generate_private_key(public_exponent=65537, key_size=_BITS)
+    data = _encode_keys(
+        *(
+            key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            )
+            for key in (signing, encryption)
+        )
     )
     if locks or passphrase is not None:
         data = lock(data, locks, passphrase)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
         f.write(data)
-    return _pem(private.public_key())
+    return _encode_keys(_pem(signing.public_key()), _pem(encryption.public_key()))
 
 
 def _private(path):
@@ -86,20 +124,28 @@ def _private(path):
     try:
         if data.startswith(b"{"):
             data = unlock(data, passphrase)
-        key = serialization.load_pem_private_key(data, None)
-    except (TypeError, ValueError, UnsupportedAlgorithm) as error:
+        return _decode_keys(data, _load_private)
+    except (TypeError, ValueError, RecursionError, UnsupportedAlgorithm) as error:
         raise ValueError(f"cannot read the private key in {path}: {error}") from None
+
+
+def _load_private(pem):
+    key = serialization.load_pem_private_key(pem, None)
     if not isinstance(key, rsa.RSAPrivateKey):
-        raise ValueError(f"the private key in {path} is not an RSA key")
+        raise ValueError("not an RSA private key")
     return key
 
 
 def _public(pem):
     """The key of the other side: only RSA, and not a short one."""
     try:
-        key = serialization.load_pem_public_key(pem)
+        return _decode_keys(pem, _load_public)
     except UnsupportedAlgorithm as error:
         raise ValueError(str(error)) from None
+
+
+def _load_public(pem):
+    key = serialization.load_pem_public_key(pem)
     if not isinstance(key, rsa.RSAPublicKey) or key.key_size < _BITS:
         raise ValueError(f"the public key of the other side is not an RSA key of {_BITS} bits or more")
     return key
@@ -114,7 +160,7 @@ def wrap(delivery, device, device_public, sender_private, *, expires=None):
     if expires is not None and (type(expires) is not int or expires <= time.time()):
         raise ValueError("expires is a whole number of seconds since 1970, in the future")
     private = _private(sender_private)
-    sender = _fingerprint(private.public_key())
+    sender = _fingerprint(private.signing.public_key())
     public = _public(device_public)
     body = {
         "file": delivery.file_id,
@@ -125,11 +171,11 @@ def wrap(delivery, device, device_public, sender_private, *, expires=None):
         "relayed": delivery.relayed,
         "side": list(delivery.side),
         "config": delivery.config,
-        "key": public.encrypt(delivery.key, _oaep(delivery.file_id, device, sender)).hex(),
+        "key": public.encryption.encrypt(delivery.key, _oaep(delivery.file_id, device, sender)).hex(),
     }
     if expires is not None:  # only then: a version that does not know the field refuses the message
         body["expires"] = expires
-    return _sign(private, "message", body)
+    return _sign(private.signing, "message", body)
 
 
 def unwrap(message, device, device_private, sender_public, *, max_chunk=MOST_CHUNK, max_pieces=MOST_PIECES):
@@ -142,11 +188,13 @@ def unwrap(message, device, device_private, sender_public, *, max_chunk=MOST_CHU
     private = _private(device_private)
     try:
         public = _public(sender_public)
-        sender = _fingerprint(public)
-        body = _check(public, "message", message, _FIELDS, {"expires"})
+        sender = _fingerprint(public.signing)
+        body = _check(public.signing, "message", message, _FIELDS, {"expires"})
         if (body["device"], body["sender"]) != (device, sender):
             raise ValueError("another device or sender")
         numbers = [body[n] for n in ("created", "chunk", "relayed", "expires") if n in body]
+        if not isinstance(body["side"], (list, tuple)):
+            raise ValueError("expected a list of names on the separate path")
         names = [*body["side"], body["config"]]
         if not all(type(n) is int and n >= 0 for n in numbers):
             raise ValueError("wrong types")
@@ -157,7 +205,7 @@ def unwrap(message, device, device_private, sender_public, *, max_chunk=MOST_CHU
             raise ValueError("over the limits of this receiver")
         if not re.fullmatch("[0-9a-f]{32}", body["file"]):
             raise ValueError("not a file id")
-        key = private.decrypt(bytes.fromhex(body["key"]), _oaep(body["file"], device, sender))
+        key = private.encryption.decrypt(bytes.fromhex(body["key"]), _oaep(body["file"], device, sender))
         if len(key) != 32:
             raise ValueError("not a key")
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
@@ -165,4 +213,5 @@ def unwrap(message, device, device_private, sender_public, *, max_chunk=MOST_CHU
     sizes = (body["chunk"], body["relayed"], tuple(body["side"]), body["config"])
     delivery = Delivery(body["file"], key, *sizes, body["created"], body.get("expires"))
     delivery._in_time()
+    delivery._check_side(_Cipher(delivery))
     return delivery

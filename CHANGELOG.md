@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ## [Unreleased]
 
+## [0.3.0]
+
+- Stage pieces inside their destinations with ZIP-compatible timestamps, validate hashes and signed piece names, and create separate RSA signing and encryption keys while continuing to read older single-key files.
+
 ## [0.2.0] - 2026-12-31
 
 Still a prototype.
