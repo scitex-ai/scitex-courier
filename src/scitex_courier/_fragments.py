@@ -15,6 +15,7 @@ import shutil
 import stat
 import struct
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,11 +26,16 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 CHUNK = 1024 * 1024
 TAG = 16
+MOST_CHUNK, MOST_PIECES = 64 * 1024 * 1024, 1 << 20  # what a receiver takes, if it is not told otherwise
 STAGING = ".scitex-courier-"  # left behind only by a kill or a power loss; safe to delete
 
 
 class Untrusted(Exception):
     """Not from the expected sender, not for this device, or not what the sender signed."""
+
+
+class Expired(Untrusted):
+    """The sender set a time for this delivery, and by the clock of this device it is over."""
 
 
 class Incomplete(Exception):
@@ -51,11 +57,34 @@ class Delivery:
     side: tuple  # names on the separate path: the configuration, then the first pieces
     config: str  # SHA-256 of the configuration, which holds the hash of the file
     created: int = 0  # Unix time in the signed message
+    expires: int | None = None  # Unix time; None: never
 
     def wanted(self):
         """Names of the pieces to fetch from the relays."""
         first = len(self.side)
         return [_Cipher(self).name(i) for i in range(first, first + self.relayed)]
+
+    def _checks(self, side=False):
+        """For each piece of the relays, or of the separate path: does this data open with the key?"""
+        cipher = _Cipher(self)
+
+        def check(index):
+            def opens(data):
+                try:
+                    cipher.open(index, data)
+                except InvalidTag:
+                    return False
+                return True
+
+            return opens
+
+        first = len(self.side)
+        numbers = range(first) if side else range(first, first + self.relayed)
+        return {cipher.name(i): check(i) for i in numbers}
+
+    def _in_time(self):
+        if self.expires is not None and time.time() >= self.expires:
+            raise Expired("the time that the sender set is over")
 
 
 class _Cipher:
@@ -91,14 +120,19 @@ def _sync(folder):
         os.close(handle)
 
 
-def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1):
+def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1, max_pieces=MOST_PIECES):
     """Write the pieces of ``source`` into the folders ``relay`` and ``side``. Give the result to ``wrap``.
 
     The pieces appear only when all are made, in the order of their names and with one time
     stamp, so that neither tells their order in the file. The creation times on this disk still do.
+
+    ``max_pieces``: refuse a file that needs more. A receiver takes no more than the default if it is not told
+    otherwise.
     """
     if side_pieces < 1 or chunk < 1024:
         raise ValueError("at least one piece on the separate path, and 1 KiB a piece")
+    if chunk > MOST_CHUNK:
+        raise ValueError(f"a piece has at most {MOST_CHUNK} bytes: no receiver would take a larger one")
     source, relay, side = Path(source), Path(relay).resolve(), Path(side).resolve()
     if relay == side or relay in side.parents or side in relay.parents:
         raise ValueError("the two paths need two folders, neither inside the other")
@@ -106,6 +140,9 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1):
         folder.mkdir(parents=True, exist_ok=True)
         if folder.stat().st_dev != folder.parent.stat().st_dev:  # pieces are prepared beside it, then renamed
             raise ValueError(f"{folder} is a mount point: give a subfolder of it")
+    many = f"more than {max_pieces} pieces, which no receiver would take: make them larger"
+    if source.stat().st_size > chunk * (max_pieces - 1):  # one piece is the configuration
+        raise ValueError(many)
     draft = Delivery(os.urandom(16).hex(), AESGCM.generate_key(256), chunk, 0, (), "")
     cipher, digest, size, count = _Cipher(draft), hashlib.sha256(), 0, 0
     staged, placed = {}, []
@@ -115,6 +152,8 @@ def seal(source, relay, side, *, chunk=CHUNK, side_pieces=1):
         with source.open("rb") as f:
             while block := f.read(chunk):
                 count += 1
+                if count >= max_pieces:  # a pipe has no size before, and a file can grow
+                    raise ValueError(many)
                 size += len(block)
                 digest.update(block)
                 folder = side if count <= side_pieces else relay
@@ -166,9 +205,12 @@ def restore(delivery, relay, side, target):
     """Write the file to ``target`` when every piece is there, unchanged and as signed.
 
     Everything is checked before the first byte is written. Raises Incomplete (fetch the named
-    pieces again) or Untrusted (asking again does not help). Returns name, size and hash; the
-    name was chosen by the sender: do not use it as a path.
+    pieces again) or Untrusted (asking for single pieces does not help: a device that has the key can make
+    pieces that open, so empty the folders and fetch everything anew from other relays; with a notice this
+    cannot happen to the relay pieces). Returns name, size and hash; the name was chosen by the sender: do
+    not use it as a path.
     """
+    delivery._in_time()
     relay, side, target = Path(relay), Path(side), Path(target)
     cipher, last = _Cipher(delivery), len(delivery.side) - 1 + delivery.relayed
 
@@ -195,7 +237,7 @@ def restore(delivery, relay, side, target):
     if missing or damaged:
         raise Incomplete(missing, damaged)
     if digest.hexdigest() != config["sha256"]:
-        raise Untrusted("the content is not what the sender signed")
+        raise Untrusted("the content is not what the sender signed: empty the folders and fetch everything anew")
 
     target.parent.mkdir(parents=True, exist_ok=True)
     again, left = hashlib.sha256(), config["size"]

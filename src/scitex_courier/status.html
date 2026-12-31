@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>scitex-courier: status</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; color: #1e293b; background: #fff; margin: 24px; max-width: 1000px }
+  h1 { font-size: 22px; margin: 0 0 4px }
+  h2 { font-size: 17px; margin: 24px 0 8px }
+  #news { color: #475569; margin: 0 }
+  #news.bad { color: #991b1b; font-weight: 600 }
+  table { border-collapse: collapse; width: 100% }
+  th { text-align: left; background: #1e293b; color: #fff }
+  th, td { padding: 8px 12px; border: 1px solid #cbd5e1 }
+  progress { width: 200px; vertical-align: middle; margin-right: 10px }
+  .state { padding: 2px 10px; border-radius: 10px; background: #e2e8f0; font-weight: 600; font-size: 14px }
+  .restored, .released { background: #dcfce7; color: #14532d }
+  .fetching, .complete, .ready, .waiting { background: #fef3c7; color: #78350f }
+  .refused, .cancelled, .expired { background: #fee2e2; color: #7f1d1d }
+  pre { font-size: 13px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px; overflow-x: auto }
+</style>
+<h1>Status of the deliveries</h1>
+<p id="news">Loading</p>
+<section id="incoming"><h2>Incoming</h2>
+  <table><thead><tr><th>File</th><th>Pieces here</th><th>State</th></tr></thead><tbody></tbody></table></section>
+<section id="outgoing"><h2>Outgoing</h2>
+  <table><thead><tr><th>File</th><th>Device</th><th>Key</th></tr></thead><tbody></tbody></table></section>
+<h2>Log, newest first</h2>
+<pre id="log"></pre>
+<script>
+const words = {
+  fetching: "pieces on the way", complete: "all pieces here, no key yet", ready: "can be restored",
+  restored: "restored", refused: "refused", waiting: "not given yet", released: "given",
+  cancelled: "cancelled", expired: "expired",
+};
+const cell = (row, content) => {
+  const td = row.insertCell();
+  td.append(...[content].flat()); // text only: names and errors come from other machines
+};
+const state = (name) => {
+  const mark = document.createElement("span");
+  mark.className = "state " + name;
+  mark.textContent = words[name] || name;
+  return mark;
+};
+const show = (id, rows) => {
+  document.getElementById(id).hidden = !rows.length;
+  const body = document.querySelector(`#${id} tbody`);
+  body.replaceChildren();
+  for (const cells of rows) {
+    const row = body.insertRow();
+    for (const content of cells) cell(row, content);
+  }
+};
+async function refresh() {
+  const news = document.getElementById("news");
+  try {
+    const [status, log] = await Promise.all(["/status", "/log"].map(async (path) => {
+      const answer = await fetch(path);
+      if (!answer.ok) throw new Error(answer.status);
+      return answer.json();
+    }));
+    const incoming = Object.entries(status.incoming), outgoing = Object.entries(status.outgoing);
+    show("incoming", incoming.map(([file, facts]) => {
+      const bar = document.createElement("progress");
+      bar.max = facts.pieces || 1;
+      bar.value = facts.pieces ? facts.arrived : 1;
+      return [file.slice(0, 8), [bar, `${facts.arrived} of ${facts.pieces}`], state(facts.state)];
+    }));
+    show("outgoing", outgoing.flatMap(([file, devices]) =>
+      Object.entries(devices).map(([device, name]) => [file.slice(0, 8), device, state(name)])));
+    document.getElementById("log").textContent = log.reverse().map(({ at, event, file, ...more }) =>
+      [new Date(at * 1000).toLocaleString(), event, (file || "").slice(0, 8), JSON.stringify(more)].join("  ")).join("\n");
+    news.textContent = incoming.length + outgoing.length ? "Updated " + new Date().toLocaleTimeString() : "No deliveries yet";
+    news.className = "";
+  } catch (error) {
+    news.textContent = "No answer from the program: what you see below is old";
+    news.className = "bad";
+  }
+  setTimeout(refresh, 1000);
+}
+refresh();
+</script>
+</html>

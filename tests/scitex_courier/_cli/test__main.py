@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import pytest
 
@@ -179,3 +180,116 @@ def test_a_dry_run_makes_no_key(run, tmp_path):
     run("create-device", private, "--dry-run")
     # Assert
     assert not private.exists()
+
+
+def test_a_time_limit_is_in_every_message(desk):
+    # Arrange
+    before = time.time()
+    # Act
+    desk.seal("--valid-hours", 2, devices=("a", "b"))
+    # Assert
+    left = [json.loads(p.read_bytes())["expires"] - before for p in desk.messages.iterdir()]
+    assert [7200 <= seconds < 7300 for seconds in left] == [True, True]
+
+
+# ---- fetching from relays ----
+def test_the_file_comes_back_after_fetching(sealed, start):
+    # Arrange
+    relay = start(sealed.relay)
+    sealed.receive("fetch-pieces", "--source", relay.url, "--relay", sealed.folder / "arrived")
+    sealed.relay = sealed.folder / "arrived"
+    # Act
+    sealed.restore()
+    # Assert
+    assert sealed.target.read_bytes() == sealed.source.read_bytes()
+
+
+def test_fetching_names_what_no_relay_had(sealed, start):
+    # Arrange
+    lost = sorted(sealed.relay.iterdir())[2]
+    lost.unlink()
+    where = ("--source", start(sealed.relay).url, "--relay", sealed.folder / "arrived", "--wait", 0)
+    # Act
+    done = sealed.receive("fetch-pieces", *where, "--json")
+    # Assert
+    assert (done.exit_code, json.loads(done.stdout)) == (3, {"missing": [lost.name], "damaged": []})
+
+
+def test_an_address_that_is_no_web_address_is_a_fault_on_this_side(sealed):
+    # Arrange
+    where = ("--source", "file:///etc", "--relay", sealed.folder / "arrived")
+    # Act
+    done = sealed.receive("fetch-pieces", *where)
+    # Assert
+    assert (done.exit_code, "address" in done.stderr) == (1, True)
+
+
+def test_a_dry_run_of_fetching_asks_no_relay(sealed, start):
+    # Arrange
+    relay = start(sealed.relay)
+    # Act
+    sealed.receive("fetch-pieces", "--source", relay.url, "--relay", sealed.folder / "arrived", "--dry-run")
+    # Assert
+    assert (relay.asked, (sealed.folder / "arrived").exists()) == ([], False)
+
+
+# ---- a private key with a passphrase ----
+
+
+@pytest.fixture
+def word(desk):
+    """The device a gets a key with a passphrase; gives the file with the passphrase."""
+    word = desk.folder / "word"
+    word.write_text("correct horse\n")
+    key, public = desk.folder / "locked.pem", desk.folder / "locked.pub"
+    done = desk.run("--passphrase-file", word, "create-device", key, "--public", public)
+    assert done.exit_code == 0, done.output
+    desk.key["a"], desk.public["a"] = key, public
+    desk.seal()
+    return word
+
+
+def restore_with(desk, *options):
+    who = ("--device", "a", "--key", desk.key["a"], "--sender", desk.public["sender"])
+    where = ("--relay", desk.relay, "--side", desk.side, "--target", desk.target)
+    return desk.run(*options, "restore-file", desk.messages / "a.json", *who, *where)
+
+
+def test_a_key_with_a_passphrase_opens_with_it(desk, word):
+    # Arrange
+    options = ("--passphrase-file", word)
+    # Act
+    done = restore_with(desk, *options)
+    # Assert
+    assert (done.exit_code, desk.target.read_bytes()) == (0, desk.source.read_bytes())
+
+
+@pytest.mark.parametrize(("content", "code"), [(None, 1), ("wrong\n", 1), ("\n", 2), ("", 2)])
+def test_a_key_with_a_passphrase_stays_shut_without_it(desk, word, content, code):
+    # Arrange
+    options = ("--passphrase-file", word) if content is not None else ()
+    word.write_text(content or "")
+    # Act
+    done = restore_with(desk, *options)
+    # Assert
+    assert (done.exit_code, desk.target.exists()) == (code, False)
+
+
+def test_a_message_over_its_time_has_the_exit_code_of_a_refusal(desk):
+    # Arrange
+    desk.seal("--valid-hours", 1 / 3600, devices=("b",))
+    time.sleep(2)
+    # Act
+    done = desk.restore(device="b")
+    # Assert
+    assert done.exit_code == 5
+
+
+def test_two_names_that_differ_only_in_case_are_refused(desk):
+    # Arrange
+    named = ("--device", f"a={desk.public['a']}", "--device", f"A={desk.public['b']}")
+    paths = ("--relay", desk.relay, "--side", desk.side, "--messages", desk.messages)
+    # Act
+    done = desk.run("seal-file", desk.source, *paths, "--sender", desk.key["sender"], *named)
+    # Assert
+    assert (done.exit_code, desk.relay.exists()) == (2, False)

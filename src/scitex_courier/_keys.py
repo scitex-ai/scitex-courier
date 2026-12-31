@@ -13,7 +13,8 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from ._fragments import Delivery, Untrusted
+from ._fragments import MOST_CHUNK, MOST_PIECES, Delivery, Untrusted
+from ._locks import KeyFile, lock, unlock
 
 _SHA = hashes.SHA256()
 _PSS = padding.PSS(padding.MGF1(_SHA), 32)
@@ -35,16 +36,44 @@ def _oaep(file_id, device, sender):
     return padding.OAEP(padding.MGF1(_SHA), _SHA, f"scitex-courier/v1/{file_id}/{sender}/{device}".encode())
 
 
-def _signed(body):
-    return b"scitex-courier/v1/message\n" + json.dumps(body, sort_keys=True, ensure_ascii=True).encode()
+def _signed(purpose, body):
+    """What is signed. The purpose keeps one kind of statement from being passed off as another."""
+    words = f"scitex-courier/v1/{purpose}\n"
+    return words.encode() + json.dumps(body, sort_keys=True, ensure_ascii=True).encode()
 
 
-def create_device(path):
-    """A new key pair: the private key in ``path`` (readable by the owner only), the public key returned as PEM."""
+def _sign(private, purpose, body):
+    return {**body, "signature": private.sign(_signed(purpose, body), _PSS, _SHA).hex()}
+
+
+def _check(public, purpose, statement, fields, optional=frozenset()):
+    """The body of a signed statement with exactly these fields; raises Untrusted."""
+    try:
+        body = {name: value for name, value in statement.items() if name != "signature"}
+        if body.keys() - optional != fields:
+            raise ValueError("other fields")
+        public.verify(bytes.fromhex(statement["signature"]), _signed(purpose, body), _PSS, _SHA)
+    except InvalidSignature:
+        raise Untrusted("the signature is wrong") from None
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
+        raise Untrusted(str(error) or type(error).__name__) from None
+    return body
+
+
+def create_device(path, *, passphrase=None, locks=()):
+    """A new key pair: the private key in ``path`` (readable by the owner only), the public key returned as PEM.
+
+    Without a lock, a copy of the file is as good as the file. ``locks``: ``"machine"`` (the hardware number of
+    this machine) and ``"tpm"`` (its TPM; needs tpm2-tools). With ``passphrase`` or several locks, all of them
+    are needed. If the machine, the TPM or the passphrase is lost, so is the key: make a new device then.
+    To use a key with a passphrase, give ``KeyFile(path, passphrase)`` in place of the path.
+    """
     private = rsa.generate_private_key(public_exponent=65537, key_size=_BITS)
     data = private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     )
+    if locks or passphrase is not None:
+        data = lock(data, locks, passphrase)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
         f.write(data)
     return _pem(private.public_key())
@@ -52,8 +81,11 @@ def create_device(path):
 
 def _private(path):
     """Our own key. A broken file is a fault on our side: ValueError, never Untrusted."""
+    path, passphrase = (path.path, path.passphrase) if isinstance(path, KeyFile) else (path, None)
     data = Path(path).read_bytes()
     try:
+        if data.startswith(b"{"):
+            data = unlock(data, passphrase)
         key = serialization.load_pem_private_key(data, None)
     except (TypeError, ValueError, UnsupportedAlgorithm) as error:
         raise ValueError(f"cannot read the private key in {path}: {error}") from None
@@ -73,8 +105,14 @@ def _public(pem):
     return key
 
 
-def wrap(delivery, device, device_public, sender_private):
-    """The message for one device (JSON-ready). It holds the key, encrypted for that device, and is signed."""
+def wrap(delivery, device, device_public, sender_private, *, expires=None):
+    """The message for one device (JSON-ready). It holds the key, encrypted for that device, and is signed.
+
+    ``expires`` (Unix time): from then on ``unwrap``, ``fetch`` and ``restore`` refuse. The device checks this
+    with its own clock; it is a rule for honest devices, not a lock.
+    """
+    if expires is not None and (type(expires) is not int or expires <= time.time()):
+        raise ValueError("expires is a whole number of seconds since 1970, in the future")
     private = _private(sender_private)
     sender = _fingerprint(private.public_key())
     public = _public(device_public)
@@ -89,10 +127,12 @@ def wrap(delivery, device, device_public, sender_private):
         "config": delivery.config,
         "key": public.encrypt(delivery.key, _oaep(delivery.file_id, device, sender)).hex(),
     }
-    return {**body, "signature": private.sign(_signed(body), _PSS, _SHA).hex()}
+    if expires is not None:  # only then: a version that does not know the field refuses the message
+        body["expires"] = expires
+    return _sign(private, "message", body)
 
 
-def unwrap(message, device, device_private, sender_public, *, max_chunk=64 * 1024 * 1024, max_pieces=1 << 20):
+def unwrap(message, device, device_private, sender_public, *, max_chunk=MOST_CHUNK, max_pieces=MOST_PIECES):
     """Check the message and return the delivery; raises Untrusted before anything of it is used.
 
     An old message stays valid for ever: remember the ``file_id`` you have accepted, or compare
@@ -101,13 +141,12 @@ def unwrap(message, device, device_private, sender_public, *, max_chunk=64 * 102
     """
     private = _private(device_private)
     try:
-        body = {name: value for name, value in message.items() if name != "signature"}
         public = _public(sender_public)
         sender = _fingerprint(public)
-        if body.keys() != _FIELDS or (body["device"], body["sender"]) != (device, sender):
-            raise ValueError("other fields, device or sender")
-        public.verify(bytes.fromhex(message["signature"]), _signed(body), _PSS, _SHA)
-        numbers = [body[n] for n in ("created", "chunk", "relayed")]
+        body = _check(public, "message", message, _FIELDS, {"expires"})
+        if (body["device"], body["sender"]) != (device, sender):
+            raise ValueError("another device or sender")
+        numbers = [body[n] for n in ("created", "chunk", "relayed", "expires") if n in body]
         names = [*body["side"], body["config"]]
         if not all(type(n) is int and n >= 0 for n in numbers):
             raise ValueError("wrong types")
@@ -121,10 +160,9 @@ def unwrap(message, device, device_private, sender_public, *, max_chunk=64 * 102
         key = private.decrypt(bytes.fromhex(body["key"]), _oaep(body["file"], device, sender))
         if len(key) != 32:
             raise ValueError("not a key")
-    except InvalidSignature:
-        raise Untrusted("the signature is wrong") from None
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as error:
         raise Untrusted(str(error) or type(error).__name__) from None
-    return Delivery(
-        body["file"], key, body["chunk"], body["relayed"], tuple(body["side"]), body["config"], body["created"]
-    )
+    sizes = (body["chunk"], body["relayed"], tuple(body["side"]), body["config"])
+    delivery = Delivery(body["file"], key, *sizes, body["created"], body.get("expires"))
+    delivery._in_time()
+    return delivery
